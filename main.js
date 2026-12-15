@@ -1,0 +1,1189 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, dialog, screen, session, powerSaveBlocker, globalShortcut } = require('electron');
+const http = require('http');
+const dgram = require('dgram');
+const os = require('os');
+const I18N = require('./i18n');
+const { T, L } = I18N;
+
+app.setName('Point Vidéo');
+// Une seule instance : relancer Point Vidéo ramène la fenêtre existante (et ouvre le show double-cliqué)
+const gotLock = process.env.PV_MULTI ? true : app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+if (process.env.PV_USERDATA) app.setPath('userData', process.env.PV_USERDATA);
+if (process.platform === 'win32') app.setAppUserModelId('fr.pointvideo.app');
+const path = require('path');
+const fs = require('fs');
+const { spawn, spawnSync } = require('child_process');
+const crypto = require('crypto');
+
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+// Windows : ne jamais considérer une sortie comme « masquée » (sinon Chromium peut cesser de la dessiner)
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
+/* ---------- ffmpeg ---------- */
+let ffmpegPath = null;
+try {
+  ffmpegPath = require('ffmpeg-static');
+  if (ffmpegPath) ffmpegPath = ffmpegPath.replace('app.asar', 'app.asar.unpacked');
+  if (ffmpegPath && !fs.existsSync(ffmpegPath)) ffmpegPath = null;
+} catch { ffmpegPath = null; }
+
+const MEDIA_EXT = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'ogv', 'avi', 'mxf', 'mpg', 'mpeg', 'ts', 'm2ts', 'mts', 'wmv', 'flv',
+  'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp',
+  'mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'opus', 'aif', 'aiff'];
+
+let controlWin = null;
+const outputs = new Map();   // id -> { win, cfg }
+let dirty = false;
+let quitting = false;
+
+const send = (win, channel, msg) => { if (win && !win.isDestroyed()) win.webContents.send(channel, msg); };
+const preloadPath = path.join(__dirname, 'preload.js');
+const iconPath = path.join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'];
+
+/* ====================================================================== */
+/*  Configuration (propre à la machine)                                    */
+/* ====================================================================== */
+const configFile = () => path.join(app.getPath('userData'), 'config.json');
+let config = { mode: 'mirror', outputs: [{ id: 'o1', name: T('Sortie 1'), displayId: null, fullscreen: null }], monitorFps: 15,
+  remote: { keys: {}, http: false, port: 7333 }, atem: { enabled: false, ip: '192.168.10.240', me: 0 },
+  uiMode: 'advanced', stage: { enabled: false, displayId: null, fullscreen: null }, preloadWhilePlaying: false,
+  osc: { enabled: false, port: 8000 }, midi: { enabled: false, input: '', map: {}, pc: false } };
+const simple = () => config.uiMode === 'simple';
+// Correction de trapèze : décalage de chaque coin, en fraction de la largeur / hauteur (-0,45 à 0,45)
+function normWarp(w) {
+  const k = ['tl', 'tr', 'br', 'bl'], out = {};
+  for (const c of k) {
+    const v = w && Array.isArray(w[c]) ? w[c] : [0, 0];
+    out[c] = [Math.max(-0.45, Math.min(0.45, Number(v[0]) || 0)), Math.max(-0.45, Math.min(0.45, Number(v[1]) || 0))];
+  }
+  return out;
+}
+const PRIO = (os.constants && os.constants.priority) || {};
+const setPid = (pid, level) => { try { if (pid) os.setPriority(pid, level); } catch {} };
+// Les sorties et le processus graphique passent devant la fenêtre de régie
+// Windows : quand on survole l'icône dans la barre des tâches, l'aperçu « Peek » masque les autres fenêtres.
+// Les sorties en sont exclues (DWMWA_EXCLUDED_FROM_PEEK) : l'image à l'antenne ne passe plus jamais au noir.
+function noPeek(win) {
+  if (process.platform !== 'win32' || !win || win.isDestroyed()) return;
+  try {
+    const b = win.getNativeWindowHandle();
+    const hwnd = (b.length >= 8 ? b.readBigUInt64LE(0) : BigInt(b.readUInt32LE(0))).toString();
+    const ps = `Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public class PVDwm { [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int a, ref int v, int s); }
+'@
+$v = 1
+[void][PVDwm]::DwmSetWindowAttribute([IntPtr]${hwnd}, 12, [ref]$v, 4)
+`;
+    spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(ps, 'utf16le').toString('base64')], { windowsHide: true });
+  } catch {}
+}
+
+function boostPlayback() {
+  for (const o of outputs.values()) if (!o.win.isDestroyed()) setPid(o.win.webContents.getOSProcessId(), PRIO.PRIORITY_ABOVE_NORMAL);
+  try { app.getAppMetrics().filter(m => m.type === 'GPU').forEach(m => setPid(m.pid, PRIO.PRIORITY_ABOVE_NORMAL)); } catch {}
+}
+const effOutputs = () => (simple() ? config.outputs.slice(0, 1) : config.outputs);
+
+function loadConfig() {
+  try {
+    const c = JSON.parse(fs.readFileSync(configFile(), 'utf8'));
+    if (c && Array.isArray(c.outputs) && c.outputs.length) config = { ...config, ...c };
+  } catch { /* première utilisation */ }
+  sanitizeConfig();
+}
+function saveConfig() {
+  try { fs.mkdirSync(path.dirname(configFile()), { recursive: true }); fs.writeFileSync(configFile(), JSON.stringify(config, null, 2)); } catch {}
+}
+function sanitizeConfig() {
+  config.lang = config.lang === 'en' ? 'en' : config.lang === 'fr' ? 'fr' : null;
+  I18N.setLang(config.lang || 'fr');
+  // Les noms de sortie par défaut suivent la langue (« Sortie 2 » ↔ « Output 2 »)
+  if (Array.isArray(config.outputs)) config.outputs.forEach(o => {
+    const m = o && /^(Sortie|Output) (\d)$/.exec(o.name || '');
+    if (m) o.name = L`Sortie ${m[2]}`;
+  });
+  config.mode = config.mode === 'split' ? 'split' : 'mirror';
+  config.monitorFps = [5, 10, 15, 25, 30].includes(+config.monitorFps) ? +config.monitorFps : 15;
+  const seen = new Set();
+  config.outputs = config.outputs.slice(0, 4).filter(o => o && /^o[1-4]$/.test(o.id) && !seen.has(o.id) && seen.add(o.id))
+    .map((o, i) => ({ id: o.id, name: String(o.name || L`Sortie ${i + 1}`).slice(0, 40), displayId: o.displayId ?? null, fullscreen: o.fullscreen ?? null,
+      warp: normWarp(o.warp), ndi: !!o.ndi }));
+  if (!config.outputs.length) config.outputs = [{ id: 'o1', name: T('Sortie 1'), displayId: null, fullscreen: null }];
+  const r = config.remote || {};
+  const keys = {};
+  for (const a of ['prev', 'next', 'go', T('pause'), 'stop']) if (r.keys && typeof r.keys[a] === 'string' && r.keys[a]) keys[a] = r.keys[a].slice(0, 40);
+  config.remote = { keys, http: !!r.http, port: Math.max(1024, Math.min(65535, Number(r.port) || 7333)) };
+  const a = config.atem || {};
+  config.atem = { enabled: !!a.enabled, ip: String(a.ip || '').trim().slice(0, 64), me: Math.max(0, Math.min(3, Number(a.me) || 0)) };
+  config.uiMode = config.uiMode === 'simple' ? 'simple' : 'advanced';
+  config.preloadWhilePlaying = !!config.preloadWhilePlaying;
+  config.askLang = config.askLang !== false;
+  const st = config.stage || {};
+  config.stage = { enabled: !!st.enabled, displayId: st.displayId ?? null, fullscreen: st.fullscreen ?? null };
+  const o = config.osc || {};
+  config.osc = { enabled: !!o.enabled, port: Math.max(1024, Math.min(65535, Number(o.port) || 8000)) };
+  const m = config.midi || {};
+  const map = {};
+  for (const k of ['prev', 'next', 'go', T('pause'), 'stop']) {
+    const x = m.map && m.map[k];
+    if (x && ['note', 'cc'].includes(x.t)) map[k] = { t: x.t, ch: x.ch | 0, n: x.n | 0 };
+  }
+  config.midi = { enabled: !!m.enabled, input: String(m.input || ''), map, pc: !!m.pc };
+  const b = config.backup || {};
+  config.backup = { role: ['off', 'main', 'backup'].includes(b.role) ? b.role : 'off', peer: String(b.peer || '').trim().slice(0, 64),
+                    port: Math.max(1024, Math.min(65535, Number(b.port) || 7400)),
+                    peerPort: Number(b.peerPort) > 1023 ? Number(b.peerPort) : undefined };
+}
+
+/* ====================================================================== */
+/*  Sorties                                                                */
+/* ====================================================================== */
+function displayFor(cfg, index) {
+  const displays = screen.getAllDisplays();
+  if (cfg.displayId != null) {
+    const d = displays.find(x => x.id === Number(cfg.displayId));
+    if (d) return d;
+  }
+  const primary = screen.getPrimaryDisplay();
+  // En « Auto », une sortie ne prend jamais l'écran réservé au retour plateau
+  const sd = stageDisplayId();
+  const others = displays.filter(d => d.id !== primary.id && d.id !== sd);
+  return others[index] || others[others.length - 1] || primary;
+}
+
+function stageDisplayId() {
+  const st = config.stage;
+  return st && st.enabled && !simple() && st.displayId != null ? Number(st.displayId) : null;
+}
+
+function isFull(cfg, display) {
+  if (cfg.fullscreen !== null && cfg.fullscreen !== undefined) return !!cfg.fullscreen;
+  return display.id !== screen.getPrimaryDisplay().id;
+}
+
+// Plein écran : sur Mac, plein écran « simple » (pas de nouvel espace, pas d'animation, barre des menus masquée)
+const isMac = process.platform === 'darwin';
+function setFull(win, on) {
+  if (isMac) { if (win.isSimpleFullScreen() !== on) win.setSimpleFullScreen(on); }
+  else win.setFullScreen(on);
+}
+function placeOutput(id) {
+  const o = outputs.get(id);
+  if (!o || o.win.isDestroyed()) return;
+  const index = config.outputs.findIndex(c => c.id === id);
+  const d = displayFor(o.cfg, Math.max(0, index));
+  const win = o.win;
+  setFull(win, false);
+  if (isFull(o.cfg, d)) {
+    win.setBounds(d.bounds);
+    setFull(win, true);
+  } else {
+    const wa = d.workArea;
+    win.setBounds({ x: wa.x + 60 + index * 40, y: wa.y + 60 + index * 40, width: 960, height: 540 });
+  }
+}
+
+// Protections communes : pas de navigation (un fichier lâché sur une sortie ne remplace plus l'image),
+// pas de nouvelle fenêtre, pas de zoom accidentel
+function harden(win) {
+  const wc = win.webContents;
+  wc.on('will-navigate', e => e.preventDefault());
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('zoom-changed', () => wc.setZoomFactor(1));
+  wc.setVisualZoomLevelLimits(1, 1).catch(() => {});
+}
+// Une fenêtre de sortie ou de retour ne garde jamais le clavier : il revient à la régie (Espace = GO marche toujours)
+const giveFocusBack = () => { if (controlWin && !controlWin.isDestroyed() && !controlWin.isFocused()) controlWin.focus(); };
+
+function createOutput(cfg) {
+  const win = new BrowserWindow({
+    width: 960, height: 540, show: false, backgroundColor: '#000000', title: L`${cfg.name} – Point Vidéo`, icon: iconPath,
+    autoHideMenuBar: true, skipTaskbar: true,
+    webPreferences: {
+      preload: preloadPath, nodeIntegration: true, contextIsolation: false, sandbox: false, webSecurity: false,
+      backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required'
+    }
+  });
+  win.setMenu(null);
+  harden(win);
+  win.on('focus', () => setTimeout(giveFocusBack, 50));
+  win.loadFile(path.join(__dirname, 'output.html'), { query: { id: cfg.id, name: cfg.name, ff: ffmpegPath || '', lang: I18N.getLang() } });
+  // Relance automatique si la sortie plante ou ne répond plus : la régie reprend la lecture au bon endroit
+  win.webContents.on('render-process-gone', (_e, d) => { if (!quitting) recoverOutput(cfg.id, d.reason); });
+  win.webContents.on('unresponsive', () => {
+    win._hang = setTimeout(() => { if (!quitting && !win.isDestroyed()) win.webContents.forcefullyCrashRenderer(); }, 4000);
+  });
+  win.webContents.on('responsive', () => clearTimeout(win._hang));
+  win.once('ready-to-show', () => {
+    win.showInactive();
+    placeOutput(cfg.id);
+    boostPlayback();
+    noPeek(win);
+    if (controlWin) controlWin.focus();
+  });
+  win.on('close', e => { if (!quitting && !win.allowClose) e.preventDefault(); });
+  outputs.set(cfg.id, { win, cfg: { ...cfg } });
+  if (cfg.ndi) setTimeout(() => applyNdi(cfg.id), 1500);
+}
+
+function recoverOutput(id, reason) {
+  const o = outputs.get(id);
+  if (!o) return;
+  stopNdi(id);
+  o.win.allowClose = true;
+  try { o.win.destroy(); } catch {}
+  outputs.delete(id);
+  const cfg = effOutputs().find(c => c.id === id);
+  if (cfg) createOutput(cfg);
+  send(controlWin, 'status', { type: 'output-crashed', out: id, reason: String(reason || '') });
+}
+
+function applyOutputs() {
+  const wanted = new Set(effOutputs().map(o => o.id));
+  for (const [id, o] of outputs) {
+    if (!wanted.has(id)) { stopNdi(id); o.win.allowClose = true; o.win.destroy(); outputs.delete(id); }
+  }
+  for (const cfg of effOutputs()) {
+    const o = outputs.get(cfg.id);
+    if (!o) { createOutput(cfg); continue; }
+    if (o.cfg.name !== cfg.name) { send(o.win, 'cmd', { type: 'name', name: cfg.name }); o.win.setTitle(L`${cfg.name} – Point Vidéo`); }
+    o.cfg = { ...cfg };
+    placeOutput(cfg.id);
+  }
+}
+
+function displayList() {
+  const primary = screen.getPrimaryDisplay();
+  return screen.getAllDisplays().map((d, i) => ({
+    id: d.id, primary: d.id === primary.id,
+    label: L`Écran ${i + 1} — ${Math.round(d.size.width * d.scaleFactor)}×${Math.round(d.size.height * d.scaleFactor)}${d.id === primary.id ? T(' (principal)') : ''}`
+  }));
+}
+
+/* ====================================================================== */
+/*  Fenêtre de régie                                                       */
+/* ====================================================================== */
+function createControl() {
+  controlWin = new BrowserWindow({
+    width: 1500, height: 940, minWidth: 1150, minHeight: 700,
+    backgroundColor: '#161a24', title: 'Point Vidéo', autoHideMenuBar: true, icon: iconPath,
+    webPreferences: { preload: preloadPath, contextIsolation: true, sandbox: false, backgroundThrottling: false }
+  });
+  controlWin.setMenu(null);
+  harden(controlWin);
+  controlWin.loadFile(path.join(__dirname, 'control.html'), { query: { lang: I18N.getLang() } });
+  // Si la fenêtre de régie plante, elle se recharge ; les sorties continuent de jouer
+  controlWin.webContents.on('render-process-gone', (_e, d) => {
+    if (quitting || !controlWin || controlWin.isDestroyed()) return;
+    if (d.reason === 'clean-exit') return;
+    setTimeout(() => { if (controlWin && !controlWin.isDestroyed()) controlWin.reload(); }, 300);
+  });
+  controlWin.webContents.on('unresponsive', () => {
+    controlWin._hang = setTimeout(() => { if (!quitting && controlWin && !controlWin.isDestroyed()) controlWin.webContents.forcefullyCrashRenderer(); }, 8000);
+  });
+  controlWin.webContents.on('responsive', () => clearTimeout(controlWin._hang));
+  controlWin.on('close', e => {
+    if (dirty) {
+      const r = dialog.showMessageBoxSync(controlWin, {
+        type: 'warning', buttons: [T('Quitter sans enregistrer'), T('Annuler')], defaultId: 1, cancelId: 1,
+        title: 'Point Vidéo', message: T('Le show contient des modifications non enregistrées.')
+      });
+      if (r !== 0) { e.preventDefault(); return; }
+    }
+    clearAutosave();
+    quitting = true;
+  });
+  controlWin.on('closed', () => {
+    controlWin = null;
+    for (const o of outputs.values()) if (!o.win.isDestroyed()) o.win.destroy();
+    if (stageWin && !stageWin.isDestroyed()) stageWin.destroy();
+    app.quit();
+  });
+}
+
+/* ====================================================================== */
+/*  IPC : routage régie <-> sorties                                        */
+/* ====================================================================== */
+ipcMain.on('to-output', (_e, targets, msg) => {
+  if (!msg || typeof msg !== 'object') return;
+  const list = Array.isArray(targets) ? targets : null;
+  for (const [id, o] of outputs) if (!list || list.includes(id)) send(o.win, 'cmd', msg);
+});
+ipcMain.on('to-control', (_e, msg) => send(controlWin, 'status', msg));
+ipcMain.on('set-dirty', (_e, v) => { dirty = !!v; });
+
+function resolvedDisplays() {
+  const r = {};
+  effOutputs().forEach((o, i) => { r[o.id] = displayFor(o, i).id; });
+  return r;
+}
+ipcMain.handle('get-config', () => ({ config, displays: displayList(), resolved: resolvedDisplays(), ffmpeg: !!ffmpegPath, platform: process.platform }));
+ipcMain.on('to-stage', (_e, msg) => send(stageWin, 'cmd', msg));
+ipcMain.handle('set-config', (_e, c) => {
+  config = { ...config, ...c };
+  sanitizeConfig();
+  // Le retour plateau ne peut pas partager l'écran d'une sortie vidéo
+  let warning = null;
+  const sd = stageDisplayId();
+  if (sd != null && effOutputs().some(o => o.displayId != null && Number(o.displayId) === sd)) {
+    config.stage = { ...config.stage, displayId: null };
+    warning = T('Cet écran est déjà utilisé par une sortie vidéo : le retour plateau repasse en fenêtre sur l\'écran de la régie.');
+  }
+  saveConfig();
+  applyOutputs();
+  for (const o of effOutputs()) applyNdi(o.id);
+  applyRemote();
+  applyStage();
+  applyPeer();
+  const ak = JSON.stringify(config.atem) + simple();
+  if (ak !== lastAtemKey) atemConnect();
+  return { config, displays: displayList(), resolved: resolvedDisplays(), warning };
+});
+ipcMain.handle('output-source-id', (_e, id) => {
+  const o = outputs.get(id);
+  return o && !o.win.isDestroyed() ? o.win.getMediaSourceId() : null;
+});
+
+/* ====================================================================== */
+/*  Fichiers / shows                                                       */
+/* ====================================================================== */
+ipcMain.handle('open-media', async (_e, opts = {}) => {
+  const r = await dialog.showOpenDialog(controlWin, {
+    title: opts.images ? T('Choisir une image de fond') : opts.single ? T('Remplacer le média') : T('Ajouter des médias'),
+    properties: opts.single ? ['openFile'] : ['openFile', 'multiSelections'],
+    filters: opts.images ? [{ name: T('Images'), extensions: IMAGE_EXT }]
+      : [{ name: T('Médias'), extensions: MEDIA_EXT }, { name: T('Tous les fichiers'), extensions: ['*'] }]
+  });
+  return r.canceled ? [] : r.filePaths;
+});
+
+ipcMain.handle('exists', (_e, p) => { try { return fs.existsSync(p); } catch { return false; } });
+
+ipcMain.handle('save-show', async (_e, { data, filePath, saveAs }) => {
+  let p = filePath;
+  if (!p || saveAs || !/\.pvshow$/i.test(p)) {
+    const r = await dialog.showSaveDialog(controlWin, {
+      title: T('Enregistrer le show'), defaultPath: p && /\.pvshow$/i.test(p) ? p : (p ? p.replace(/\.[^.\\/]+$/, '') + '.pvshow' : T('Mon show.pvshow')),
+      filters: [{ name: T('Show Point Vidéo'), extensions: ['pvshow'] }]
+    });
+    if (r.canceled || !r.filePath) return null;
+    p = r.filePath;
+  }
+  const dir = path.dirname(p);
+  data.cues.forEach(c => { c.rel = c.path ? path.relative(dir, c.path) : ''; });
+  // Écriture sûre : fichier temporaire puis renommage (un show n'est jamais à moitié écrit),
+  // et l'ancienne version est gardée en .bak
+  try {
+    const tmp = p + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+    if (fs.existsSync(p)) { try { fs.copyFileSync(p, p + '.bak'); } catch {} }
+    fs.renameSync(tmp, p);
+    return p;
+  } catch (e) {
+    return { error: e.code === 'ENOSPC' ? T('disque plein') : e.code === 'EACCES' || e.code === 'EPERM' ? T('dossier protégé en écriture') : e.code === 'ENOENT' ? T('dossier introuvable (clé USB retirée ?)') : e.message };
+  }
+});
+
+function readShow(p) {
+  try {
+    const data = JSON.parse(fs.readFileSync(p, 'utf8'));
+    if (!data || !Array.isArray(data.cues)) throw new Error('format');
+    data.cues = data.cues.filter(c => c && typeof c === 'object' && (typeof c.path === 'string' || ['section', 'countdown'].includes(c.type)));
+    data.cues.forEach(c => { if (typeof c.path !== 'string') c.path = ''; });
+    const dir = path.dirname(p);
+    data.cues.forEach(c => {
+      if (!c.path || fs.existsSync(c.path)) return;
+      const tries = [];
+      if (c.rel) tries.push(path.resolve(dir, c.rel));
+      tries.push(path.join(dir, path.basename(String(c.path).replace(/\\/g, '/'))));
+      const found = tries.find(t => fs.existsSync(t));
+      if (found) c.path = found;
+    });
+    return { filePath: p, data };
+  } catch {
+    return { error: T('Impossible de lire ce fichier show.') };
+  }
+}
+
+ipcMain.handle('open-show', async () => {
+  const r = await dialog.showOpenDialog(controlWin, {
+    title: T('Ouvrir un show'), properties: ['openFile'],
+    filters: [{ name: T('Show Point Vidéo'), extensions: ['pvshow', 'rpshow', 'json'] }]
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  return readShow(r.filePaths[0]);
+});
+
+ipcMain.handle('launch-file', () => {
+  if (pendingOpen) { const p = pendingOpen; pendingOpen = null; return readShow(p); }
+  const f = process.argv.slice(1).find(a => /\.(pv|rp)show$/i.test(a) && fs.existsSync(a));
+  return f ? readShow(f) : null;
+});
+
+/* ====================================================================== */
+/*  Analyse des médias                                                     */
+/* ====================================================================== */
+const OK_VIDEO = ['h264', 'vp8', 'vp9', 'av1'];
+const OK_AUDIO = ['aac', 'mp3', 'opus', 'vorbis', 'flac'];
+const HTML_CONTAINERS = ['mp4', 'm4v', 'mov', 'webm', 'ogv'];
+const EXACT_FPS = { '23.98': 24000 / 1001, '29.97': 30000 / 1001, '47.95': 48000 / 1001, '59.94': 60000 / 1001, '119.88': 120000 / 1001 };
+
+// Analyses et vignettes en arrière-plan : 2 à la fois au maximum, en priorité basse,
+// pour qu'un ajout de médias pendant le show ne ralentisse pas la vidéo à l'antenne
+let bgRunning = 0;
+const bgWaiting = [];
+function bgLimit(fn) {
+  return new Promise((resolve, reject) => {
+    const run = () => { bgRunning++; fn().then(resolve, reject).finally(() => { bgRunning--; const n = bgWaiting.shift(); if (n) n(); }); };
+    if (bgRunning < 2) run(); else bgWaiting.push(run);
+  });
+}
+
+function ffmpegInfo(src) {
+  return new Promise(resolve => {
+    if (!ffmpegPath) return resolve(null);
+    const p = spawn(ffmpegPath, ['-hide_banner', '-i', src], { windowsHide: true });
+    setPid(p.pid, PRIO.PRIORITY_BELOW_NORMAL);
+    let err = '';
+    p.stderr.on('data', d => { err += d; });
+    p.on('error', () => resolve(null));
+    p.on('close', () => {
+      const dm = /Duration: (\d+):(\d+):([\d.]+)/.exec(err);
+      const duration = dm ? (+dm[1]) * 3600 + (+dm[2]) * 60 + parseFloat(dm[3]) : 0;
+      const lines = err.split('\n');
+      const v = lines.find(l => /Stream #.*Video: /.test(l) && !/attached pic/.test(l));
+      const a = lines.find(l => /Stream #.*Audio: /.test(l));
+      const info = { duration, vcodec: null, acodec: null, w: 0, h: 0, fps: 0, pixfmt: '', alpha: false };
+      if (v) {
+        info.vcodec = /Video: (\w+)/.exec(v)[1];
+        const pf = /Video: [^,]+, ([a-z0-9_]+)/.exec(v);
+        info.pixfmt = pf ? pf[1] : '';
+        const sz = /, (\d{2,5})x(\d{2,5})/.exec(v);
+        if (sz) { info.w = +sz[1]; info.h = +sz[2]; }
+        const f = /([\d.]+) fps/.exec(v) || /([\d.]+) tbr/.exec(v);
+        if (f) info.fps = EXACT_FPS[f[1]] || parseFloat(f[1]);
+        info.alpha = /^(yuva|rgba|argb|bgra|abgr|gbrap|ya)/.test(info.pixfmt);
+      }
+      if (a) info.acodec = /Audio: (\w+)/.exec(a)[1];
+      resolve(info);
+    });
+  });
+}
+
+function decideEngine(src, type, info) {
+  const ext = path.extname(src).slice(1).toLowerCase();
+  if (!info) return 'html';
+  const aOk = !info.acodec || OK_AUDIO.includes(info.acodec) ||
+              (ext === 'wav' && /^pcm_(s16le|s24le|s32le|f32le|u8)$/.test(info.acodec));
+  if (type === 'audio' || !info.vcodec) return aOk ? 'html' : 'ff';
+  const container = HTML_CONTAINERS.includes(ext) || (ext === 'mkv' && ['vp8', 'vp9', 'av1'].includes(info.vcodec));
+  // H.264 en 10 bits ou en 4:2:2 : illisible par le moteur intégré, donc lu par ffmpeg
+  const h264Odd = info.vcodec === 'h264' && info.pixfmt && !/^yuvj?420p$/.test(info.pixfmt);
+  return container && OK_VIDEO.includes(info.vcodec) && aOk && !h264Odd ? 'html' : 'ff';
+}
+
+ipcMain.handle('media-info', async (_e, src, type) => {
+  if (!fs.existsSync(src)) return { exists: false };
+  const info = await bgLimit(() => ffmpegInfo(src));
+  if (!info) return { exists: true, ffmpeg: false, engine: 'html' };
+  const engine = decideEngine(src, type, info);
+  return {
+    exists: true, ffmpeg: true, ...info, hasAudio: !!info.acodec, engine,
+    cached: engine === 'ff' ? findCached(src) : null
+  };
+});
+
+// Une image du média (vignette / aperçu image par image des fichiers lus par ffmpeg)
+// Une seule à la fois pour l'aperçu, en priorité basse : la demande précédente est abandonnée
+let previewFrame = null;
+ipcMain.handle('frame-at', (_e, src, t, width) => ((width || 160) >= 300 ? frameAt(src, t, width) : bgLimit(() => frameAt(src, t, width))));
+function frameAt(src, t, width) { return new Promise(resolve => {
+  if (!ffmpegPath) return resolve(null);
+  const isPreview = (width || 160) >= 300;
+  if (isPreview && previewFrame) { try { previewFrame.kill('SIGKILL'); } catch {} previewFrame = null; }
+  const args = ['-hide_banner', '-loglevel', 'error', '-ss', String(Math.max(0, t || 0)), '-i', src, '-frames:v', '1',
+    '-vf', `scale=${width || 160}:-2`, '-f', 'image2pipe', '-c:v', 'mjpeg', '-q:v', '5', 'pipe:1'];
+  const p = spawn(ffmpegPath, args, { windowsHide: true });
+  setPid(p.pid, PRIO.PRIORITY_BELOW_NORMAL);
+  if (isPreview) previewFrame = p;
+  const chunks = [];
+  p.stdout.on('data', c => chunks.push(c));
+  p.on('error', () => resolve(null));
+  p.on('close', () => {
+    if (previewFrame === p) previewFrame = null;
+    const b = Buffer.concat(chunks);
+    resolve(b.length ? 'data:image/jpeg;base64,' + b.toString('base64') : null);
+  });
+}); }
+
+/* ====================================================================== */
+/*  Conversion H.264 (à la demande)                                        */
+/* ====================================================================== */
+function cacheName(src) {
+  const st = fs.statSync(src);
+  const base = path.basename(src).replace(/\.[^.]+$/, '');
+  const h = crypto.createHash('sha1').update(path.basename(src) + ':' + st.size).digest('hex').slice(0, 8);
+  return `${base}_${h}_h264.mp4`;
+}
+const userConvDir = () => path.join(app.getPath('userData'), 'conversions');
+const localConvDir = src => path.join(path.dirname(src), 'PointVideo-convertis');
+const oldConvDir = src => path.join(path.dirname(src), 'RegiePlayback-convertis');
+
+function findCached(src) {
+  try {
+    const name = cacheName(src);
+    return [localConvDir(src), oldConvDir(src), userConvDir()].map(d => path.join(d, name)).find(f => fs.existsSync(f)) || null;
+  } catch { return null; }
+}
+
+function targetFor(src) {
+  const name = cacheName(src);
+  for (const d of [localConvDir(src), userConvDir()]) {
+    try {
+      fs.mkdirSync(d, { recursive: true });
+      fs.accessSync(d, fs.constants.W_OK);
+      return path.join(d, name);
+    } catch { /* dossier non inscriptible */ }
+  }
+  return null;
+}
+
+const jobs = new Map();
+const queue = [];
+let running = null;
+function progress(src, pct) { send(controlWin, 'status', { type: 'conv-progress', src, pct }); }
+
+function runNext() {
+  if (running || !queue.length) return;
+  const job = queue.shift();
+  running = job;
+  const { src, out, duration } = job;
+  const part = out.replace(/\.mp4$/, '.part.mp4');
+  const args = ['-hide_banner', '-y', '-i', src, '-map', '0:v:0?', '-map', '0:a:0?',
+    '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
+    '-c:v', 'libx264', '-preset', 'faster', '-crf', '16', '-profile:v', 'high',
+    '-c:a', 'aac', '-b:a', '320k', '-ar', '48000',
+    '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', part];
+  const p = spawn(ffmpegPath, args, { windowsHide: true });
+  job.proc = p;
+  setPid(p.pid, PRIO.PRIORITY_LOW ?? PRIO.PRIORITY_BELOW_NORMAL);
+  let errTail = '', lastSent = 0;
+  progress(src, 0);
+  p.stdout.on('data', d => {
+    const all = [...String(d).matchAll(/out_time_(?:us|ms)=(\d+)/g)];
+    if (!all.length || !(duration > 0)) return;
+    const pct = Math.min(99, Math.round(+all[all.length - 1][1] / 1e6 / duration * 100));
+    const now = Date.now();
+    if (now - lastSent > 250) { lastSent = now; progress(src, pct); }
+  });
+  p.stderr.on('data', d => { errTail = (errTail + d).slice(-3000); });
+  const finish = res => { running = null; job.resolve(res); runNext(); };
+  p.on('error', () => finish({ ok: false, error: T('ffmpeg introuvable') }));
+  p.on('close', code => {
+    if (code === 0) {
+      try { fs.renameSync(part, out); finish({ ok: true, out }); }
+      catch { finish({ ok: false, error: T('Écriture du fichier converti impossible') }); }
+    } else {
+      try { fs.unlinkSync(part); } catch {}
+      const last = errTail.split('\n').map(s => s.trim()).filter(Boolean).pop() || T('erreur ffmpeg');
+      finish({ ok: false, error: job.cancelled ? T('Conversion annulée') : T('Conversion échouée : ') + last });
+    }
+  });
+}
+
+ipcMain.handle('convert', (_e, src) => {
+  if (!ffmpegPath) return { ok: false, error: T('ffmpeg absent') };
+  const cached = findCached(src);
+  if (cached) return { ok: true, out: cached };
+  if (jobs.has(src)) return jobs.get(src);
+  const out = targetFor(src);
+  if (!out) return { ok: false, error: T('Aucun dossier disponible pour la conversion') };
+  const pr = ffmpegInfo(src).then(info => new Promise(resolve => {
+    queue.push({ src, out, duration: info ? info.duration : 0, resolve });
+    progress(src, -1);
+    runNext();
+  })).finally(() => jobs.delete(src));
+  jobs.set(src, pr);
+  return pr;
+});
+
+function killConversions() {
+  queue.length = 0;
+  if (running && running.proc) { running.cancelled = true; running.proc.kill(); }
+}
+
+/* ====================================================================== */
+/*  Résolution / fréquence des écrans (Windows)                            */
+/* ====================================================================== */
+const PS_TYPES = `
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public class RPDisp {
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+  public struct DEVMODE {
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string dmDeviceName;
+    public short dmSpecVersion; public short dmDriverVersion; public short dmSize; public short dmDriverExtra; public int dmFields;
+    public int dmPositionX; public int dmPositionY; public int dmDisplayOrientation; public int dmDisplayFixedOutput;
+    public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string dmFormName;
+    public short dmLogPixels; public int dmBitsPerPel; public int dmPelsWidth; public int dmPelsHeight;
+    public int dmDisplayFlags; public int dmDisplayFrequency; public int dmICMMethod; public int dmICMIntent;
+    public int dmMediaType; public int dmDitherType; public int dmReserved1; public int dmReserved2;
+    public int dmPanningWidth; public int dmPanningHeight;
+  }
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+  public struct DISPLAY_DEVICE {
+    public int cb;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string DeviceName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceString;
+    public int StateFlags;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceID;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=128)] public string DeviceKey;
+  }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool EnumDisplayDevices(string dev, uint i, ref DISPLAY_DEVICE dd, uint flags);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern bool EnumDisplaySettings(string dev, int mode, ref DEVMODE dm);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int ChangeDisplaySettingsEx(string dev, ref DEVMODE dm, IntPtr hwnd, uint flags, IntPtr lp);
+  public static DEVMODE NewMode() { DEVMODE d = new DEVMODE(); d.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE)); return d; }
+  public static DISPLAY_DEVICE NewDev() { DISPLAY_DEVICE d = new DISPLAY_DEVICE(); d.cb = Marshal.SizeOf(typeof(DISPLAY_DEVICE)); return d; }
+}
+'@
+`;
+
+const PS_LIST = PS_TYPES + `
+$out = @()
+$i = 0
+while ($true) {
+  $dd = [RPDisp]::NewDev()
+  if (-not [RPDisp]::EnumDisplayDevices($null, [uint32]$i, [ref]$dd, 0)) { break }
+  $i++
+  if (($dd.StateFlags -band 1) -eq 0) { continue }
+  $cur = [RPDisp]::NewMode()
+  [void][RPDisp]::EnumDisplaySettings($dd.DeviceName, -1, [ref]$cur)
+  $modes = New-Object System.Collections.Generic.HashSet[string]
+  $m = 0
+  while ($true) {
+    $dm = [RPDisp]::NewMode()
+    if (-not [RPDisp]::EnumDisplaySettings($dd.DeviceName, $m, [ref]$dm)) { break }
+    $m++
+    if ($dm.dmBitsPerPel -ne 32) { continue }
+    [void]$modes.Add("$($dm.dmPelsWidth)x$($dm.dmPelsHeight)@$($dm.dmDisplayFrequency)")
+  }
+  $out += [pscustomobject]@{ device = $dd.DeviceName; x = $cur.dmPositionX; y = $cur.dmPositionY; w = $cur.dmPelsWidth; h = $cur.dmPelsHeight; hz = $cur.dmDisplayFrequency; modes = @($modes) }
+}
+ConvertTo-Json -InputObject @($out) -Depth 4 -Compress
+`;
+
+const psSet = (device, w, h, hz) => PS_TYPES + `
+$dm = [RPDisp]::NewMode()
+[void][RPDisp]::EnumDisplaySettings('${device.replace(/'/g, '')}', -1, [ref]$dm)
+$dm.dmPelsWidth = ${w | 0}; $dm.dmPelsHeight = ${h | 0}; $dm.dmDisplayFrequency = ${hz | 0}
+$dm.dmFields = 0x80000 -bor 0x100000 -bor 0x400000
+$r = [RPDisp]::ChangeDisplaySettingsEx('${device.replace(/'/g, '')}', [ref]$dm, [IntPtr]::Zero, 0, [IntPtr]::Zero)
+Write-Output $r
+`;
+
+const psArgs = script => ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
+
+function runPS(script) {
+  return new Promise(resolve => {
+    const p = spawn('powershell.exe', psArgs(script), { windowsHide: true });
+    let out = '', err = '';
+    p.stdout.on('data', d => { out += d; });
+    p.stderr.on('data', d => { err += d; });
+    p.on('error', e => resolve({ ok: false, err: e.message }));
+    p.on('close', code => resolve({ ok: code === 0, out: out.trim(), err: err.trim() }));
+  });
+}
+
+const originalModes = new Map();  // device -> {w,h,hz}
+
+async function listDisplayModes() {
+  if (process.platform !== 'win32') return { supported: false };
+  const r = await runPS(PS_LIST);
+  if (!r.ok) return { supported: true, error: r.err || T('PowerShell indisponible') };
+  let devs;
+  try { devs = JSON.parse(r.out); } catch { return { supported: true, error: T('Réponse illisible') }; }
+  if (!Array.isArray(devs)) devs = [devs];
+  const result = {};
+  for (const d of screen.getAllDisplays()) {
+    let phys = d.bounds;
+    try { phys = screen.dipToScreenRect(null, d.bounds); } catch {}
+    const dev = devs.find(x => Math.abs(x.x - phys.x) < 4 && Math.abs(x.y - phys.y) < 4) ||
+                devs.find(x => x.w === Math.round(d.size.width * d.scaleFactor) && x.h === Math.round(d.size.height * d.scaleFactor));
+    if (!dev) continue;
+    const modes = dev.modes.map(s => { const m = /(\d+)x(\d+)@(\d+)/.exec(s); return { w: +m[1], h: +m[2], hz: +m[3] }; })
+      .sort((a, b) => b.w * b.h - a.w * a.h || b.hz - a.hz);
+    result[d.id] = { device: dev.device, current: { w: dev.w, h: dev.h, hz: dev.hz }, modes };
+  }
+  return { supported: true, displays: result };
+}
+
+ipcMain.handle('display-modes', () => listDisplayModes());
+
+ipcMain.handle('set-display-mode', async (_e, { device, w, h, hz, current }) => {
+  if (process.platform !== 'win32') return { ok: false, msg: T('Disponible uniquement sous Windows') };
+  if (current && !originalModes.has(device)) originalModes.set(device, current);
+  const r = await runPS(psSet(device, w, h, hz));
+  const code = parseInt(r.out, 10);
+  if (code === 0) return { ok: true };
+  const msgs = { 1: T('Redémarrage nécessaire'), '-1': T('Le pilote a refusé ce mode'), '-2': T('Mode non pris en charge'), '-5': T('Paramètre invalide') };
+  return { ok: false, msg: msgs[code] || r.err || L`Échec (code ${r.out})` };
+});
+
+function restoreDisplayModesSync() {
+  if (process.platform !== 'win32') return;
+  for (const [device, m] of originalModes) {
+    try { spawnSync('powershell.exe', psArgs(psSet(device, m.w, m.h, m.hz)), { windowsHide: true, timeout: 8000 }); } catch {}
+  }
+  originalModes.clear();
+}
+ipcMain.handle('restore-display-modes', () => { restoreDisplayModesSync(); return true; });
+
+/* ====================================================================== */
+/*  Télécommande : raccourcis globaux (Stream Deck) et requêtes HTTP       */
+/* ====================================================================== */
+let httpServer = null, httpState = { port: 0, error: null }, failedKeys = [];
+const remote = (action, arg) => send(controlWin, 'status', { type: 'remote', action, arg });
+
+function applyRemote() {
+  globalShortcut.unregisterAll();
+  failedKeys = [];
+  const r = simple() ? { keys: {}, http: false, port: config.remote.port } : config.remote;
+  applyOsc();
+  for (const [action, acc] of Object.entries(r.keys)) {
+    try { if (!globalShortcut.register(acc, () => remote(action))) failedKeys.push(acc); }
+    catch { failedKeys.push(acc); }
+  }
+  if (httpServer && (!r.http || httpState.port !== r.port)) { httpServer.close(); httpServer = null; }
+  if (r.http && !httpServer) {
+    httpState = { port: r.port, error: null };
+    httpServer = http.createServer((req, res) => {
+      const m = /^\/(go|pause|stop|next|prev|cut|cue\/(\d+))\/?(\?.*)?$/.exec(req.url || '');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      if (!m) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(T('Commandes : /go /pause /stop /next /prev /cut /cue/N')); return; }
+      if (m[2]) remote('cue', Number(m[2])); else remote(m[1]);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, action: m[2] ? 'cue' : m[1] }));
+    });
+    httpServer.on('error', e => { httpState.error = e.code === 'EADDRINUSE' ? L`le port ${r.port} est déjà utilisé` : e.message; httpServer = null; });
+    httpServer.listen(r.port, '0.0.0.0');
+  }
+}
+
+function localIp() {
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const a of list || []) if (a.family === 'IPv4' && !a.internal) return a.address;
+  }
+  return '127.0.0.1';
+}
+ipcMain.handle('remote-status', () => ({ failed: failedKeys, httpError: httpState.error, ip: localIp(), http: !!httpServer,
+  osc: !!oscSock, oscError: oscState.error }));
+
+/* ---------- OSC (UDP) : consoles lumière, QLab, TouchOSC, Companion… ---------- */
+let oscSock = null, oscState = { port: 0, error: null };
+function oscString(buf, o) {
+  const e = buf.indexOf(0, o);
+  if (e < 0) throw new Error(T('OSC invalide'));
+  return [buf.toString('utf8', o, e), (e + 4) & ~3];
+}
+function parseOsc(buf) {
+  let [addr, o] = oscString(buf, 0);
+  if (addr === '#bundle') {
+    const out = [];
+    o = 16;
+    while (o + 4 <= buf.length) { const n = buf.readInt32BE(o); o += 4; out.push(...parseOsc(buf.subarray(o, o + n))); o += n; }
+    return out;
+  }
+  let tags = '';
+  if (o < buf.length && buf[o] === 44) { [tags, o] = oscString(buf, o); tags = tags.slice(1); }
+  const args = [];
+  for (const t of tags) {
+    if (t === 'i') { args.push(buf.readInt32BE(o)); o += 4; }
+    else if (t === 'f') { args.push(buf.readFloatBE(o)); o += 4; }
+    else if (t === 'd') { args.push(buf.readDoubleBE(o)); o += 8; }
+    else if (t === 'h' || t === 't') { o += 8; }
+    else if (t === 's') { const [v, n] = oscString(buf, o); args.push(v); o = n; }
+    else if (t === 'T') args.push(1); else if (t === 'F') args.push(0);
+  }
+  return [{ addr, args }];
+}
+function onOsc(msg) {
+  const m = /^\/(?:pv\/)?(go|pause|stop|next|prev|cut|cue)(?:\/(\d+))?$/i.exec(msg.addr);
+  if (!m) return;
+  const a = m[1].toLowerCase();
+  const v = msg.args.length ? Number(msg.args[0]) : 1;
+  if (a === 'cue') { const n = m[2] ? Number(m[2]) : v; if (n > 0) remote('cue', n); return; }
+  if (msg.args.length && !v) return;   // relâchement d'un bouton (valeur 0)
+  remote(a);
+}
+function applyOsc() {
+  const o = config.osc;
+  const want = o.enabled && !simple();
+  if (oscSock && (!want || oscState.port !== o.port)) { try { oscSock.close(); } catch {} oscSock = null; }
+  if (!want || oscSock) return;
+  oscState = { port: o.port, error: null };
+  const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  sock.on('message', b => { try { parseOsc(b).forEach(onOsc); } catch {} });
+  sock.on('error', e => { oscState.error = e.code === 'EADDRINUSE' ? L`le port ${o.port} est déjà utilisé` : e.message; try { sock.close(); } catch {} if (oscSock === sock) oscSock = null; });
+  sock.bind(o.port, '0.0.0.0');
+  oscSock = sock;
+}
+
+/* ---------- Sortie NDI (bibliothèque NDI installée avec NDI Tools / NDI Runtime) ---------- */
+let ndiLib = null, ndiError = '';
+const ndiSenders = new Map();   // id de sortie -> { inst, last, frames }
+function loadNdi() {
+  if (ndiLib !== null) return ndiLib;
+  try {
+    let koffi;
+    try { koffi = require('koffi'); } catch { throw new Error(T('module NDI absent de cette installation : réinstaller Point Vidéo')); }
+    let file = null;
+    if (process.platform === 'win32') {
+      const dirs = [process.env.NDI_RUNTIME_DIR_V6, process.env.NDI_RUNTIME_DIR_V5, process.env.NDI_RUNTIME_DIR_V4,
+        'C:\\Program Files\\NDI\\NDI 6 Runtime\\v6', 'C:\\Program Files\\NDI\\NDI 5 Runtime\\v5',
+        'C:\\Program Files\\NDI\\NDI 6 Tools\\Runtime', 'C:\\Program Files\\NDI\\NDI 5 Tools\\Runtime'].filter(Boolean);
+      file = dirs.map(d => path.join(d, 'Processing.NDI.Lib.x64.dll')).find(f => fs.existsSync(f)) || null;
+      if (!file) throw new Error(T('bibliothèque NDI introuvable : installer « NDI Tools » (gratuit, ndi.video) puis relancer Point Vidéo'));
+    }
+    let lib = null;
+    const cands = file ? [file] : isMac
+      ? ['/usr/local/lib/libndi.dylib', '/Library/NDI SDK for Apple/lib/macOS/libndi.dylib', '/opt/homebrew/lib/libndi.dylib', 'libndi.dylib']
+      : ['libndi.so.6', 'libndi.so.5', 'libndi.so'];
+    for (const name of cands) { try { lib = koffi.load(name); break; } catch {} }
+    if (!lib) throw new Error(T('bibliothèque NDI introuvable : installer le runtime NDI'));
+    const Create = koffi.struct('PV_NDIlib_send_create_t', { p_ndi_name: 'const char *', p_groups: 'const char *', clock_video: 'bool', clock_audio: 'bool' });
+    const Frame = koffi.struct('PV_NDIlib_video_frame_v2_t', {
+      xres: 'int', yres: 'int', FourCC: 'uint32', frame_rate_N: 'int', frame_rate_D: 'int', picture_aspect_ratio: 'float',
+      frame_format_type: 'int', timecode: 'int64', p_data: 'uint8 *', line_stride_in_bytes: 'int', p_metadata: 'const char *', timestamp: 'int64' });
+    const api = {
+      init: lib.func('NDIlib_initialize', 'bool', []),
+      create: lib.func('NDIlib_send_create', 'void *', [koffi.pointer(Create)]),
+      video: lib.func('NDIlib_send_send_video_v2', 'void', ['void *', koffi.pointer(Frame)]),
+      destroy: lib.func('NDIlib_send_destroy', 'void', ['void *'])
+    };
+    if (!api.init()) throw new Error(T('le processeur ne prend pas NDI en charge'));
+    ndiLib = api;
+  } catch (e) { ndiLib = false; ndiError = e.message; }
+  return ndiLib;
+}
+const BGRA = 0x42 | (0x47 << 8) | (0x52 << 16) | (0x41 << 24);
+function applyNdi(id) {
+  const o = outputs.get(id), cfg = effOutputs().find(c => c.id === id);
+  const want = !!(o && cfg && cfg.ndi && !simple());
+  if (!want) { stopNdi(id); return; }
+  const cur = ndiSenders.get(id);
+  if (cur && cur.win === o.win && cur.name === cfg.name) return;
+  if (cur) stopNdi(id);
+  const lib = loadNdi();
+  if (!lib) { send(controlWin, 'status', { type: 'ndi', out: id, ok: false, error: ndiError }); return; }
+  const inst = lib.create({ p_ndi_name: `Point Vidéo - ${cfg.name}`, p_groups: null, clock_video: false, clock_audio: false });
+  if (!inst) { send(controlWin, 'status', { type: 'ndi', out: id, ok: false, error: T('création de la source NDI impossible') }); return; }
+  const st = { inst, last: 0, frames: 0, win: o.win, name: cfg.name };
+  ndiSenders.set(id, st);
+  // Chaque image dessinée par la sortie est envoyée en NDI, 30 images/s au plus
+  o.win.webContents.beginFrameSubscription(false, image => {
+    const now = Date.now();
+    if (now - st.last < 33) return;
+    st.last = now;
+    try {
+      const { width, height } = image.getSize();
+      if (!width || !height) return;
+      const buf = image.toBitmap();
+      lib.video(inst, { xres: width, yres: height, FourCC: BGRA, frame_rate_N: 30000, frame_rate_D: 1000, picture_aspect_ratio: width / height,
+        frame_format_type: 1, timecode: 0x7fffffffffffffffn, p_data: buf, line_stride_in_bytes: width * 4, p_metadata: null, timestamp: 0n });
+      st.frames++;
+    } catch {}
+  });
+  send(controlWin, 'status', { type: 'ndi', out: id, ok: true, name: `Point Vidéo - ${cfg.name}` });
+}
+function stopNdi(id) {
+  const st = ndiSenders.get(id);
+  if (!st) return;
+  ndiSenders.delete(id);
+  try { if (st.win && !st.win.isDestroyed()) st.win.webContents.endFrameSubscription(); } catch {}
+  try { ndiLib && ndiLib.destroy(st.inst); } catch {}
+}
+ipcMain.handle('ndi-status', () => ({ available: !!loadNdi(), error: ndiError, active: [...ndiSenders.keys()] }));
+
+/* ---------- PC de secours : le principal envoie chaque action au secours, qui joue la même chose ---------- */
+let peerSock = null, peerKey = '', peerSeq = 0;
+const peerSeen = new Map();
+function applyPeer() {
+  const b = config.backup;
+  const key = JSON.stringify(b) + simple();
+  if (key === peerKey) return;
+  peerKey = key;
+  if (peerSock) { try { peerSock.close(); } catch {} peerSock = null; }
+  if (b.role === 'off' || simple()) return;
+  const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  sock.on('message', (buf, rinfo) => {
+    let m;
+    try { m = JSON.parse(buf.toString('utf8')); } catch { return; }
+    if (!m || typeof m !== 'object' || m.app !== 'point-video') return;
+    // Chaque commande est envoyée 3 fois : on n'en garde qu'une
+    const k = rinfo.address + ':' + m.seq;
+    if (peerSeen.has(k)) return;
+    peerSeen.set(k, Date.now());
+    if (peerSeen.size > 500) { const lim = Date.now() - 30000; for (const [kk, t] of peerSeen) if (t < lim) peerSeen.delete(kk); }
+    send(controlWin, 'status', { type: 'peer', msg: m, from: rinfo.address });
+  });
+  sock.on('error', e => { send(controlWin, 'status', { type: 'peer-error', error: e.code === 'EADDRINUSE' ? L`le port ${b.port} est déjà utilisé` : e.message }); try { sock.close(); } catch {} if (peerSock === sock) peerSock = null; });
+  sock.bind(b.port, '0.0.0.0');
+  peerSock = sock;
+}
+ipcMain.on('peer-send', (_e, msg) => {
+  const b = config.backup;
+  if (!peerSock || !b.peer || b.role === 'off' || simple()) return;
+  const port = Number(b.peerPort || b.port);
+  const data = Buffer.from(JSON.stringify({ ...msg, app: 'point-video', seq: `${process.pid}-${++peerSeq}` }), 'utf8');
+  const times = msg.type === 'hello' || msg.type === 'state' ? 1 : 3;
+  for (let i = 0; i < times; i++) setTimeout(() => { try { peerSock && peerSock.send(data, port, b.peer); } catch {} }, i * 40);
+});
+
+/* ---------- Retour plateau (écran pour les intervenants) ---------- */
+let stageWin = null;
+function placeStage() {
+  if (!stageWin || stageWin.isDestroyed()) return;
+  const st = config.stage;
+  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay();
+  const sd = stageDisplayId();
+  const d = (sd != null && displays.find(x => x.id === sd)) || primary;
+  const full = st.fullscreen !== null ? !!st.fullscreen : d.id !== primary.id;
+  setFull(stageWin, false);
+  if (full) { stageWin.setBounds(d.bounds); setFull(stageWin, true); }
+  else { const wa = d.workArea; stageWin.setBounds({ x: wa.x + wa.width - 700, y: wa.y + 40, width: 640, height: 360 }); }
+}
+function applyStage() {
+  const want = config.stage.enabled && !simple();
+  if (!want) { if (stageWin) { stageWin.allowClose = true; stageWin.destroy(); stageWin = null; } return; }
+  if (stageWin) { placeStage(); return; }
+  stageWin = new BrowserWindow({
+    width: 640, height: 360, show: false, backgroundColor: '#000000', title: T('Retour plateau – Point Vidéo'), icon: iconPath,
+    autoHideMenuBar: true, skipTaskbar: true, webPreferences: { preload: preloadPath, contextIsolation: true, sandbox: false, backgroundThrottling: false }
+  });
+  stageWin.setMenu(null);
+  harden(stageWin);
+  stageWin.on('focus', () => setTimeout(giveFocusBack, 50));
+  stageWin.webContents.on('render-process-gone', () => { if (!quitting && stageWin && !stageWin.isDestroyed()) setTimeout(() => stageWin && !stageWin.isDestroyed() && stageWin.reload(), 300); });
+  stageWin.loadFile(path.join(__dirname, 'stage.html'), { query: { lang: I18N.getLang() } });
+  stageWin.once('ready-to-show', () => { stageWin.showInactive(); placeStage(); noPeek(stageWin); if (controlWin) controlWin.focus(); });
+  stageWin.on('close', e => { if (!quitting && !stageWin.allowClose) e.preventDefault(); });
+  stageWin.on('closed', () => { stageWin = null; });
+}
+
+/* ---------- Sauvegarde automatique / récupération après plantage ---------- */
+const autosaveFile = () => path.join(app.getPath('userData'), 'autosave.json');
+ipcMain.handle('autosave', (_e, payload) => {
+  try { fs.writeFileSync(autosaveFile(), JSON.stringify({ ...payload, savedAt: Date.now() })); return true; } catch { return false; }
+});
+ipcMain.handle('autosave-get', () => { try { return JSON.parse(fs.readFileSync(autosaveFile(), 'utf8')); } catch { return null; } });
+const clearAutosave = () => { try { fs.unlinkSync(autosaveFile()); } catch {} };
+ipcMain.handle('autosave-clear', () => { clearAutosave(); return true; });
+
+/* ====================================================================== */
+/*  Charge processeur                                                      */
+/* ====================================================================== */
+let lastCpu = os.cpus();
+setInterval(() => {
+  const now = os.cpus();
+  let idle = 0, total = 0;
+  now.forEach((c, i) => {
+    const p = (lastCpu[i] || c).times;
+    const d = k => c.times[k] - p[k];
+    total += d('user') + d('nice') + d('sys') + d('irq') + d('idle');
+    idle += d('idle');
+  });
+  lastCpu = now;
+  const sys = total ? Math.round((1 - idle / total) * 100) : 0;
+  let own = 0;
+  try { own = Math.round(app.getAppMetrics().reduce((sum, m) => sum + (m.cpu.percentCPUUsage || 0), 0) / now.length); } catch {}
+  send(controlWin, 'status', { type: 'cpu', sys, own, cores: now.length });
+}, 1000);
+
+/* ====================================================================== */
+/*  Mélangeur ATEM                                                         */
+/* ====================================================================== */
+let atem = null, lastAtemKey = '', atemTimer = null;
+let atemState = { status: 'off', model: '', inputs: [], audio: null, error: null };
+const pushAtem = () => send(controlWin, 'status', { type: 'atem', ...atemState });
+
+function atemInfo() {
+  if (!atem || !atem.state) return;
+  const st = atem.state;
+  atemState.model = (st.info && (st.info.productIdentifier || '')) || 'ATEM';
+  atemState.inputs = Object.values(st.inputs || {})
+    .filter(i => i && typeof i.inputId === 'number' && i.inputId < 7000)
+    .map(i => ({ id: i.inputId, name: i.longName || i.shortName || String(i.inputId) }))
+    .sort((a, b) => a.id - b.id);
+  atemState.audio = st.fairlight ? 'fairlight' : st.audio ? 'classic' : null;
+  atemState.mes = (st.video && st.video.mixEffects ? st.video.mixEffects.length : 1) || 1;
+  pushAtem();
+}
+
+function atemConnect() {
+  lastAtemKey = JSON.stringify(config.atem) + simple();
+  if (atem) {
+    const old = atem; atem = null;
+    try { old.removeAllListeners(); old.disconnect().catch(() => {}).finally(() => old.destroy && old.destroy().catch(() => {})); } catch {}
+  }
+  const cfg = config.atem;
+  if (!cfg.enabled || !cfg.ip || simple()) { atemState = { status: 'off', model: '', inputs: [], audio: null, error: null }; pushAtem(); return; }
+  let Atem;
+  try { ({ Atem } = require('atem-connection')); } catch (e) { atemState = { ...atemState, status: 'error', error: T('Module ATEM absent') }; pushAtem(); return; }
+  const a = atem = new Atem({ disableMultithreaded: true });
+  atemState = { status: 'connecting', model: '', inputs: [], audio: null, error: null };
+  pushAtem();
+  a.on('connected', () => { if (atem !== a) return; atemState.status = 'connected'; atemState.error = null; atemInfo(); });
+  a.on('disconnected', () => { if (atem !== a) return; atemState.status = 'connecting'; pushAtem(); });
+  a.on('stateChanged', () => { if (atem !== a) return; clearTimeout(atemTimer); atemTimer = setTimeout(atemInfo, 300); });
+  a.on('error', e => { if (atem !== a) return; atemState.error = String(e && e.message || e); });
+  a.connect(cfg.ip).catch(e => { atemState.status = 'error'; atemState.error = e.message; pushAtem(); });
+}
+
+// Les entrées lecteur média vidéo (3010, 3020…) correspondent aux sources audio 2001, 2002…
+const atemAudioId = id => (id >= 3010 && id < 4000 ? 2000 + Math.round((id - 3000) / 10) : id);
+
+async function atemRun(act) {
+  if (!atem || atemState.status !== 'connected') return { ok: false, msg: T('ATEM non connecté') };
+  const me = Math.min(config.atem.me || 0, (atemState.mes || 1) - 1);
+  const input = Number(act.input);
+  try {
+    const { Enums } = require('atem-connection');
+    if (act.transition === 'cut') { await atem.changePreviewInput(input, me); await atem.cut(me); }
+    else if (act.transition === 'auto') { await atem.changePreviewInput(input, me); await atem.autoTransition(me); }
+    else if (act.transition === 'preview') await atem.changePreviewInput(input, me);
+    if (act.audio === 'on' || act.audio === 'afv') {
+      const aid = atemAudioId(input);
+      if (atemState.audio === 'classic') {
+        await atem.setClassicAudioMixerInputProps(aid, { mixOption: act.audio === 'afv' ? Enums.AudioMixOption.AudioFollowVideo : Enums.AudioMixOption.On });
+      } else if (atemState.audio === 'fairlight') {
+        const inp = atem.state.fairlight.inputs && atem.state.fairlight.inputs[aid];
+        const sources = inp && inp.sources ? Object.keys(inp.sources) : ['-65280'];
+        for (const src of sources) {
+          await atem.setFairlightAudioMixerSourceProps(aid, BigInt(src),
+            { mixOption: act.audio === 'afv' ? Enums.FairlightAudioMixOption.AudioFollowVideo : Enums.FairlightAudioMixOption.On });
+        }
+      }
+    }
+    return { ok: true };
+  } catch (e) { return { ok: false, msg: e.message }; }
+}
+ipcMain.handle('atem-state', () => atemState);
+ipcMain.handle('atem-run', (_e, act) => atemRun(act || {}));
+
+/* ====================================================================== */
+/*  Démarrage                                                              */
+/* ====================================================================== */
+// Mac : double-clic sur un fichier .pvshow (le fichier arrive par un événement, pas par la ligne de commande)
+let pendingOpen = null;
+app.on('open-file', (e, f) => {
+  e.preventDefault();
+  if (!/\.(pv|rp)show$/i.test(f)) return;
+  if (controlWin && !controlWin.isDestroyed() && !controlWin.webContents.isLoading()) send(controlWin, 'status', { type: 'open-show', show: readShow(f) });
+  else pendingOpen = f;
+});
+// Mac : menu de l'application (copier/coller dans les champs, quitter, fenêtre)
+function macMenu() {
+  if (!isMac) return;
+  const { Menu } = require('electron');
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'Point Vidéo', submenu: [{ role: 'about', label: T('À propos de Point Vidéo') }, { type: 'separator' }, { role: 'hide', label: T('Masquer Point Vidéo') },
+      { role: 'hideOthers', label: T('Masquer les autres') }, { role: 'unhide', label: T('Tout afficher') }, { type: 'separator' },
+      { role: 'quit', label: T('Quitter Point Vidéo') }] },
+    { label: T('Édition'), submenu: [{ role: 'cut', label: T('Couper') }, { role: 'copy', label: T('Copier') }, { role: 'paste', label: T('Coller') }, { role: 'selectAll', label: T('Tout sélectionner') }] },
+    { label: T('Fenêtre'), submenu: [{ role: 'minimize', label: T('Réduire') }, { role: 'zoom', label: T('Agrandir') }] }
+  ]));
+}
+
+app.on('second-instance', (_e, argv) => {
+  if (!controlWin || controlWin.isDestroyed()) return;
+  if (controlWin.isMinimized()) controlWin.restore();
+  controlWin.focus();
+  const f = argv.find(a => /\.(pv|rp)show$/i.test(a) && fs.existsSync(a));
+  if (f) send(controlWin, 'status', { type: 'open-show', show: readShow(f) });
+});
+app.on('child-process-gone', (_e, d) => {
+  if (d.type === 'GPU' && !quitting) send(controlWin, 'status', { type: 'gpu-restart', reason: d.reason });
+});
+
+/* ---------- Choix de la langue à l'ouverture ---------- */
+let started = false;
+function askLanguage() {
+  return new Promise(resolve => {
+    let done = false;
+    const win = new BrowserWindow({
+      width: 560, height: 330, resizable: false, frame: false, show: false, center: true, backgroundColor: '#12161d',
+      title: 'Point Vidéo', icon: path.join(__dirname, 'assets', 'icon.png'),
+      webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: false }
+    });
+    win.setMenu(null);
+    harden(win);
+    const finish = (lang, ask) => {
+      if (done) return;
+      done = true;
+      ipcMain.removeHandler('choose-lang');
+      resolve({ lang, ask });
+      if (!win.isDestroyed()) win.destroy();
+    };
+    ipcMain.handle('choose-lang', (_e, r) => { finish(r && r.lang === 'en' ? 'en' : 'fr', !(r && r.ask === false)); return true; });
+    win.on('closed', () => finish(config.lang || 'fr', true));
+    win.once('ready-to-show', () => win.show());
+    win.loadFile(path.join(__dirname, 'lang.html'), { query: { last: config.lang || 'fr' } });
+  });
+}
+// Changement de langue depuis les paramètres : relance de l'appli (le show est repris automatiquement)
+ipcMain.handle('relaunch', () => { quitting = true; restoreDisplayModesSync(); app.relaunch({ args: process.argv.slice(1).filter(x => !/\.(pv|rp)show$/i.test(x)) }); app.exit(0); });
+
+app.whenReady().then(async () => {
+  session.defaultSession.setPermissionCheckHandler(() => true);
+  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(true));
+  powerSaveBlocker.start('prevent-display-sleep');
+  loadConfig();
+  if ((config.askLang || !config.lang) && !process.env.PV_LANG) {
+    const r = await askLanguage();
+    config.lang = r.lang; config.askLang = r.ask;
+    sanitizeConfig(); saveConfig();
+  } else if (process.env.PV_LANG) { config.lang = process.env.PV_LANG; sanitizeConfig(); }
+  started = true;
+  macMenu();
+  createControl();
+  applyOutputs();
+  applyRemote();
+  applyStage();
+  atemConnect();
+  applyPeer();
+
+  const onDisplays = () => { for (const id of outputs.keys()) placeOutput(id); placeStage(); send(controlWin, 'status', { type: 'displays-changed' }); };
+  let lastMap = resolvedDisplays(), lastStage = stageDisplayId();
+  const dLabel = d => `${Math.round(d.size.width * d.scaleFactor)}×${Math.round(d.size.height * d.scaleFactor)}`;
+  screen.on('display-removed', (_e, d) => {
+    const outs = effOutputs().filter(o => lastMap[o.id] === d.id).map(o => o.name);
+    const stage = lastStage === d.id;
+    onDisplays();
+    send(controlWin, 'status', { type: 'display-alert', kind: 'removed', label: dLabel(d), outputs: outs, stage });
+    lastMap = resolvedDisplays(); lastStage = stageDisplayId();
+  });
+  screen.on('display-added', (_e, d) => {
+    onDisplays();
+    lastMap = resolvedDisplays(); lastStage = stageDisplayId();
+    const outs = effOutputs().filter(o => lastMap[o.id] === d.id).map(o => o.name);
+    send(controlWin, 'status', { type: 'display-alert', kind: 'added', label: dLabel(d), outputs: outs, stage: lastStage === d.id });
+  });
+  screen.on('display-metrics-changed', () => { setTimeout(onDisplays, 300); });
+});
+
+app.on('before-quit', () => { quitting = true; });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); killConversions(); restoreDisplayModesSync(); for (const id of [...ndiSenders.keys()]) stopNdi(id); });
+app.on('window-all-closed', () => { if (started) app.quit(); });
+
+// Une erreur imprévue ne doit jamais bloquer le show avec une boîte de dialogue
+process.on('uncaughtException', err => { try { console.error(err); } catch {} });
+global.__pv = { readShow };

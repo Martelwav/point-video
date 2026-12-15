@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Retour plateau – Point Vidéo</title>
+<style>
+  @font-face { font-family: "Barlow Condensed"; font-weight: 600; src: url(assets/fonts/barlow-condensed-latin-600-normal.woff2) format("woff2"); }
+  @font-face { font-family: "Barlow Condensed"; font-weight: 700; src: url(assets/fonts/barlow-condensed-latin-700-normal.woff2) format("woff2"); }
+  @font-face { font-family: "Barlow Semi Condensed"; font-weight: 500; src: url(assets/fonts/barlow-semi-condensed-latin-500-normal.woff2) format("woff2"); }
+  html, body { margin: 0; height: 100%; background: #000; color: #f2f4f8; overflow: hidden; cursor: none; user-select: none;
+    font-family: "Barlow Condensed", sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr auto; padding: 3vh 4vw; box-sizing: border-box; gap: 2vh; }
+  header { display: flex; justify-content: space-between; align-items: baseline; font: 500 4.2vh "Barlow Semi Condensed", sans-serif; color: #8d95a8; }
+  #clock { font: 700 7vh "Barlow Condensed", sans-serif; color: #f2f4f8; font-variant-numeric: tabular-nums; }
+  #onair { display: inline-block; padding: .2vh 1.4vh; border-radius: .8vh; border: .3vh solid #3a4154; color: #8d95a8; }
+  #onair.live { background: #e2433f; border-color: #e2433f; color: #fff; }
+  main { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; text-align: center; }
+  #name { font: 600 6vh/1.1 "Barlow Condensed", sans-serif; color: #c9cedb; max-width: 92vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #remain { font: 700 34vh/0.95 "Barlow Condensed", sans-serif; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  #remain.warn { color: #f08a24; }
+  #remain.crit { color: #e2433f; }
+  #remain.idle { color: #3a4154; }
+  #state { font: 500 4.5vh "Barlow Semi Condensed", sans-serif; color: #f0b23a; min-height: 5vh; }
+  footer { min-height: 10vh; display: flex; align-items: center; justify-content: center; }
+  #msg { font: 700 9vh/1.05 "Barlow Condensed", sans-serif; color: #000; background: #f0b23a; padding: 1.2vh 3vh; border-radius: 1.2vh; max-width: 92vw; text-align: center; }
+  #msg:empty { display: none; }
+  #msg.flash { animation: flash .6s steps(2) infinite; }
+  @keyframes flash { 50% { background: #e2433f; color: #fff; } }
+</style>
+</head>
+<body>
+  <header><span id="onair">Programme</span><span id="clock">--:--:--</span></header>
+  <main>
+    <div id="name"></div>
+    <div id="remain" class="idle">--:--</div>
+    <div id="state"></div>
+  </main>
+  <footer><div id="msg"></div></footer>
+  <script src="i18n.js"></script>
+  <script>I18N.translateDom();</script>
+  <script src="stage.js"></script>
+</body>
+</html>

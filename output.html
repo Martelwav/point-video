@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Sortie – Point Vidéo</title>
+<style>
+  @font-face { font-family: "Barlow Condensed"; font-weight: 600; src: url(assets/fonts/barlow-condensed-latin-600-normal.woff2) format("woff2"); }
+  @font-face { font-family: "Barlow Condensed"; font-weight: 700; src: url(assets/fonts/barlow-condensed-latin-700-normal.woff2) format("woff2"); }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; user-select: none; }
+  .layer .media.countdown { display: flex; }
+  .countdown { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1vh;
+    color: #fff; font-family: "Barlow Condensed", sans-serif; text-shadow: 0 .4vh 2.4vh rgba(0, 0, 0, .65); text-align: center; }
+  .countdown .cdl { font-weight: 600; font-size: 7vh; line-height: 1.1; max-width: 90vw; }
+  .countdown .cdt { font-weight: 700; font-size: 26vh; line-height: .95; font-variant-numeric: tabular-nums; }
+  .countdown.size-s .cdl { font-size: 4.5vh; } .countdown.size-s .cdt { font-size: 15vh; }
+  .countdown.size-l .cdl { font-size: 9vh; } .countdown.size-l .cdt { font-size: 38vh; }
+  #warp { position: absolute; inset: 0; transform-origin: 0 0; }
+  #bg { position: absolute; inset: 0; opacity: 0; transition: opacity .6s linear; }
+  #bg.on { opacity: 1; }
+  #bg img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #stage { position: absolute; inset: 0; overflow: hidden; }
+  .layer { position: absolute; inset: 0; opacity: 0; overflow: hidden; }
+  .layer .media { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: fill; display: block; }
+  .layer audio.media { display: none; }
+  #test { position: absolute; inset: 0; z-index: 100000; display: none;
+    background: linear-gradient(90deg, #c0c0c0 0 14.28%, #c0c000 0 28.57%, #00c0c0 0 42.85%, #00c000 0 57.14%, #c000c0 0 71.42%, #c00000 0 85.71%, #0000c0 0); }
+  #test.on { display: block; }
+  #test .grid { position: absolute; inset: 0; background-image: linear-gradient(#fff4 1px, transparent 1px), linear-gradient(90deg, #fff4 1px, transparent 1px); background-size: 10% 10%; }
+  #test .circle { position: absolute; left: 50%; top: 50%; width: 80vh; height: 80vh; transform: translate(-50%, -50%); border: 3px solid #fff; border-radius: 50%; }
+  #test .border { position: absolute; inset: 0; border: 4px solid #fff; }
+  #test .info { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #000c; color: #fff;
+    font: 600 4vh/1.4 "Segoe UI", system-ui, sans-serif; padding: 2vh 4vh; border-radius: 1vh; text-align: center; }
+</style>
+</head>
+<body>
+  <div id="warp">
+    <div id="bg"><img id="bgImg" alt=""></div>
+    <div id="stage"></div>
+    <div id="test"><div class="grid"></div><div class="circle"></div><div class="border"></div><div class="info" id="testInfo"></div></div>
+  </div>
+  <script src="i18n.js"></script>
+  <script>I18N.translateDom();</script>
+  <script src="output.js"></script>
+</body>
+</html>

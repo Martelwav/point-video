@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="fr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob: mediastream:; style-src 'self' 'unsafe-inline' file:; script-src 'self' file:; font-src 'self' file:">
+<title>Point Vidéo</title>
+<link rel="stylesheet" href="control.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand" title="Point Vidéo">
+    <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><rect x="1" y="1" width="62" height="62" rx="14" class="mark-bg"/><text x="8" y="47" class="mark-txt">PV</text><circle cx="52.5" cy="42.5" r="4.6" class="mark-dot"/></svg>
+    <div class="brand-txt"><b>Point Vidéo</b><span id="showName">Sans titre</span></div>
+  </div>
+  <div class="seg modes" role="tablist" aria-label="Niveau d'options">
+    <button id="modeSimple" role="tab" title="Une seule sortie, options essentielles">Simple</button>
+    <button id="modeAdv" role="tab" title="Toutes les options">Avancé</button>
+  </div>
+  <div class="group">
+    <button id="btnShowMenu" aria-haspopup="menu" title="Nouveau, ouvrir, enregistrer, vérifier">Show ▾</button>
+    <div id="showMenu" class="menu" hidden role="menu">
+      <button id="btnNew" class="edit-only" role="menuitem">Nouveau show <kbd>Ctrl+N</kbd></button>
+      <button id="btnOpen" class="edit-only" role="menuitem">Ouvrir… <kbd>Ctrl+O</kbd></button>
+      <button id="btnSave" class="edit-only" role="menuitem">Enregistrer <kbd>Ctrl+S</kbd></button>
+      <button id="btnSaveAs" class="edit-only" role="menuitem">Enregistrer sous…</button>
+      <button id="btnUndo" class="edit-only" role="menuitem">Annuler <kbd>Ctrl+Z</kbd></button>
+      <button id="btnRedo" class="edit-only" role="menuitem">Rétablir <kbd>Ctrl+Y</kbd></button>
+      <button id="btnBgPick" class="edit-only" role="menuitem">Image de fond…</button>
+      <button id="btnCheck" role="menuitem">Vérifier le show</button>
+    </div>
+  </div>
+  <div class="group edit-only">
+    <span class="addgroup"><button id="btnAdd" class="primary">Ajouter des médias</button><button id="btnAddMore" class="primary more" title="Autres éléments" aria-haspopup="menu">▾</button></span>
+    <div id="addMenu" class="menu" hidden role="menu">
+      <button data-add="countdown" role="menuitem">Compte à rebours</button>
+      <button data-add="section" role="menuitem">Séparateur de partie</button>
+    </div>
+  </div>
+  <div class="seg" role="tablist" aria-label="Affichage des cues">
+    <button id="viewList" class="on" role="tab">Liste</button>
+    <button id="viewPads" role="tab">Pads</button>
+  </div>
+  <div class="group right">
+    <button id="btnLock" class="lock" title="Mode live : verrouille l'édition (Ctrl+L)"><span class="lk"></span><span id="lockTxt">Édition</span></button>
+    <span id="modeBadge" class="modebadge adv-only"></span>
+    <button id="btnMonitor" class="tog adv-only" title="Retour vidéo des sorties (M)">Master</button>
+    <button id="btnBg" class="tog edit-only" title="Afficher l'image de fond quand rien ne joue (la première fois : choisir l'image)">Fond</button>
+    <button id="btnTest" class="tog edit-only" title="Afficher la mire sur les sorties">Mire</button>
+    <label class="vol">Volume <input type="range" id="rngMaster" min="0" max="100" value="100"><span id="masterVal">100</span></label>
+    <button id="btnSettings" class="edit-only" title="Paramètres">Paramètres</button>
+  </div>
+</header>
+
+<main>
+  <section id="centerPane">
+    <div id="monitorStrip" hidden></div>
+    <div id="listPane">
+      <table id="cueTable">
+        <thead><tr>
+          <th class="num">N°</th><th class="th"></th><th class="namecol">Nom</th><th class="col-out">Sorties</th>
+          <th>Durée</th><th>Fondu</th><th>Boucle</th><th>Fin</th><th>Vol.</th>
+        </tr></thead>
+        <tbody id="cueBody"></tbody>
+      </table>
+      <div id="padGrid" hidden></div>
+      <div id="emptyHint">
+        <p>Glisser ici des vidéos, des images ou des sons.</p>
+        <button id="btnAddEmpty" class="primary edit-only">Ajouter des médias</button>
+      </div>
+    </div>
+  </section>
+
+  <aside id="sidePane">
+    <div class="panel">
+      <h3>Preview <span id="pvName"></span></h3>
+      <div id="pvBox">
+        <video id="pvVideo" controls muted></video><img id="pvImg" alt="">
+        <div id="pvCrop" hidden><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i></div>
+        <div id="pvEmpty">Aucun cue sélectionné</div>
+      </div>
+      <div id="pvModeRow" class="row" hidden><button id="btnPvLive" class="small">Lire l'aperçu</button></div>
+      <div id="pvScrubRow" class="scrub" hidden>
+        <input type="range" id="pvScrub" min="0" max="100" step="0.04" value="0"><span id="pvScrubT">00:00.00</span>
+      </div>
+      <div class="row edit-only adv-only"><button id="btnCropEdit" title="Déplacer et redimensionner le cadre directement dans l'image">Cadrer à la souris</button></div>
+      <div class="row io edit-only">
+        <button id="btnSetIn">Début ici</button>
+        <button id="btnSetOut">Fin ici</button>
+        <button id="btnClearIO">Effacer début et fin</button>
+      </div>
+    </div>
+
+    <div class="panel" id="inspector">
+      <div class="lockedNote">Édition verrouillée en mode live</div>
+      <h3>Réglages du cue</h3>
+      <label>Nom <input id="fName" type="text" spellcheck="false"></label>
+      <div class="colorRow"><span>Couleur</span><div id="fColors" class="swatches"></div></div>
+      <label>Touche de lancement <input id="fKey" type="text" readonly placeholder="aucune — cliquer puis appuyer sur une touche" title="Lettre (sauf P et M), F1 à F12 ou Maj + chiffre. Retour arrière pour effacer."></label>
+      <label>Note de régie <textarea id="fNote" rows="2" spellcheck="false" placeholder="Ex. : attendre la fin des applaudissements"></textarea></label>
+
+      <div class="ns">
+        <div id="cdBox">
+          <div class="sect">Compte à rebours</div>
+          <div class="two">
+            <label>Compter <select id="cdMode"><option value="duration">Une durée</option><option value="clock">Jusqu'à une heure</option></select></label>
+            <label id="lblCdDur">Durée (min:s) <input id="cdDur" placeholder="10:00" spellcheck="false"></label>
+            <label id="lblCdAt">Heure de fin <input id="cdAt" type="time"></label>
+          </div>
+          <div class="two">
+            <label>Texte au-dessus <input id="cdLabel" spellcheck="false" placeholder="Reprise dans"></label>
+            <label>Taille <select id="cdSize"><option value="s">Petite</option><option value="m">Moyenne</option><option value="l">Grande</option></select></label>
+          </div>
+        </div>
+
+        <div class="sect">Lecture</div>
+        <div class="two">
+          <label>Fondu d'entrée (s) <input id="fFade" type="number" min="0" max="30" step="0.1"></label>
+          <label class="vid-only">Boucle
+            <select id="fLoop">
+              <option value="none">Aucune</option>
+              <option value="infinite">Infinie</option>
+              <option value="count">Nombre de lectures…</option>
+            </select>
+          </label>
+        </div>
+        <div class="two">
+          <label id="lblLoopCount">Nombre de lectures <input id="fLoopCount" type="number" min="2" max="999" step="1"></label>
+          <label id="lblEnd">À la fin
+            <select id="fEnd">
+              <option value="hold">Figer la dernière image</option>
+              <option value="black">Fondu au noir</option>
+              <option value="next">Enchaîner le suivant</option>
+            </select>
+          </label>
+          <label id="lblFadeOut">Fondu de sortie (s) <input id="fFadeOut" type="number" min="0" max="30" step="0.1"></label>
+        </div>
+        <label id="lblDur">Durée de l'image (s, 0 = infini) <input id="fDur" type="number" min="0" step="0.5"></label>
+
+        <div class="av">
+          <div class="sect">Audio</div>
+          <label>Volume <span class="vol"><input id="fVol" type="range" min="0" max="100"><span id="fVolVal"></span></span></label>
+          <div class="two">
+            <label>Fondu audio d'entrée (s) <input id="fAfIn" type="number" min="0" max="60" step="0.1"></label>
+            <label>Fondu audio de sortie (s) <input id="fAfOut" type="number" min="0" max="60" step="0.1"></label>
+          </div>
+          <div class="row adv-only"><button id="btnFx">Audio avancé…</button></div>
+          <div class="sect">Points de lecture</div>
+          <div class="two">
+            <label>Début (s) <input id="fIn" type="number" min="0" step="0.01"></label>
+            <label>Fin (s, 0 = fin du fichier) <input id="fOut" type="number" min="0" step="0.01"></label>
+          </div>
+        </div>
+
+        <div class="visual adv-only">
+          <div class="sect">Cadrage</div>
+          <label>Ajustement à l'écran
+            <select id="fFit">
+              <option value="contain">Adapter (bandes noires si besoin)</option>
+              <option value="cover">Remplir l'écran (rogne les bords)</option>
+              <option value="stretch">Étirer (déforme l'image)</option>
+            </select>
+          </label>
+          <div class="four">
+            <label>Gauche % <input id="fCropL" type="number" min="0" max="90" step="0.5"></label>
+            <label>Droite % <input id="fCropR" type="number" min="0" max="90" step="0.5"></label>
+            <label>Haut % <input id="fCropT" type="number" min="0" max="90" step="0.5"></label>
+            <label>Bas % <input id="fCropB" type="number" min="0" max="90" step="0.5"></label>
+          </div>
+          <button id="btnCropReset" class="small">Réinitialiser le cadrage</button>
+        </div>
+
+        <div id="atemPick" class="adv-only" hidden>
+          <div class="sect">Mélangeur ATEM</div>
+          <div class="row"><button id="btnAtemCue">Commandes ATEM…</button></div>
+          <p class="hint" id="atemSummary"></p>
+        </div>
+
+        <div id="outPick" hidden>
+          <div class="sect">Sorties</div>
+          <div id="outChecks" class="checks"></div>
+        </div>
+      </div>
+
+      <div class="path" id="fPath"></div>
+      <div class="row">
+        <button id="btnDup">Dupliquer</button>
+        <button id="btnReplace" class="ns">Remplacer le fichier…</button>
+        <button id="btnRemove" class="danger">Supprimer</button>
+      </div>
+    </div>
+
+    <div class="panel adv-only" id="stagePanel" hidden>
+      <h3>Retour plateau</h3>
+      <textarea id="stageMsg" rows="2" spellcheck="false" placeholder="Message pour les intervenants (ex. : Plus que 5 minutes)"></textarea>
+      <div class="row">
+        <button id="btnStageSend" class="primary">Afficher le message</button>
+        <button id="btnStageClear">Effacer</button>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" id="stageFlash"> Faire clignoter</label>
+        <label><input type="checkbox" id="stageName" checked> Montrer le nom du cue</label>
+      </div>
+    </div>
+
+    <div class="panel keys">
+      <h3>Raccourcis</h3>
+      <p><kbd>Espace</kbd> GO <kbd>Échap</kbd> fondu au noir <kbd>Maj</kbd>+<kbd>Échap</kbd> coupe au noir <kbd>P</kbd> pause</p>
+      <p><kbd>↑</kbd><kbd>↓</kbd> cue suivant <kbd>1</kbd>…<kbd>0</kbd> pads 1 à 10 <kbd>M</kbd> Master <kbd>Ctrl</kbd>+<kbd>L</kbd> mode live</p>
+      <p><kbd>Ctrl</kbd>+<kbd>Z</kbd> annuler <kbd>Ctrl</kbd>+<kbd>Y</kbd> rétablir · touche propre à chaque cue dans ses réglages</p>
+    </div>
+  </aside>
+</main>
+
+<footer id="program">
+  <div id="pgInfo">
+    <div class="label"><span class="onair">Programme</span> <span id="pgOut"></span> <span id="pgState"></span></div>
+    <div id="pgName">Noir</div>
+    <div id="pgBar" title="Cliquer ou glisser pour avancer dans le cue en cours"><div id="pgFill"></div></div>
+    <div id="pgTimes"><span id="pgElapsed">00:00</span><span id="pgDuration">00:00</span></div>
+  </div>
+  <div id="pgRemain">--:--</div>
+  <div id="transport">
+    <div class="next">Suivant : <b id="nextName">aucun</b></div>
+    <div class="nextnote" id="nextNote"></div>
+    <div class="buttons">
+      <button id="btnGo" class="go">GO<small>Espace</small></button>
+      <button id="btnPause" class="tbtn">Pause<small>P</small></button>
+      <button id="btnBlack" class="tbtn">Noir<small>Échap</small></button>
+      <button id="btnCut" class="tbtn cut">Coupe<small>Maj+Échap</small></button>
+    </div>
+    <div class="sysrow">
+      <label class="bf">Fondu au noir <input type="number" id="fBlackFade" min="0" step="0.1" value="1"> s</label>
+      <span class="cpu" id="cpuBox" title="Charge du processeur"><span>CPU</span><span class="cpubar"><i id="cpuFill"></i></span><b id="cpuVal">…</b></span>
+      <span class="vu" title="Niveau audio de la sortie (gauche, droite)"><span class="vut"><i id="vuL"></i></span><span class="vut"><i id="vuR"></i></span></span>
+      <span id="atemInd" class="atemInd" hidden>ATEM</span>
+      <span id="peerInd" class="atemInd" hidden>Secours</span>
+      <button id="btnTakeOver" class="takeover">Prendre la main</button>
+      <span class="madeby">made by French AV <span class="flag"><i></i><i></i><i></i></span></span>
+    </div>
+  </div>
+</footer>
+
+<div id="warpModal" class="modal" hidden>
+  <div class="dialog small">
+    <div class="dhead"><h2 id="warpTitle">Correction de trapèze</h2><button id="warpCancel">Annuler</button></div>
+    <div class="warpBox">
+      <p class="hint">Faire glisser les 4 coins pour qu'ils tombent sur les coins de l'écran de projection. La mire s'affiche sur la sortie pendant le réglage.</p>
+      <div id="warpPad" class="warpPad">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none"><rect fill="none" stroke="rgba(255,255,255,.25)" stroke-dasharray="1.5 1.5" stroke-width=".4" vector-effect="non-scaling-stroke"></rect>
+          <polygon fill="rgba(80,160,255,.18)" stroke="#5aa0ff" stroke-width="1.5" vector-effect="non-scaling-stroke"></polygon></svg>
+        <span class="h" data-k="tl"></span><span class="h" data-k="tr"></span><span class="h" data-k="br"></span><span class="h" data-k="bl"></span>
+      </div>
+      <div class="warpRow">
+        <label>Réglage fin <select id="warpCorner"><option value="tl">Coin haut gauche</option><option value="tr">Coin haut droit</option><option value="br">Coin bas droit</option><option value="bl">Coin bas gauche</option></select></label>
+        <button data-nudge="-1,0" class="small">←</button><button data-nudge="1,0" class="small">→</button><button data-nudge="0,-1" class="small">↑</button><button data-nudge="0,1" class="small">↓</button>
+        <button id="warpReset" class="small">Remettre à zéro</button>
+        <button id="warpOk" class="primary" style="margin-left:auto">Valider</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="settings" class="modal" hidden>
+  <div class="dialog">
+    <div class="dhead"><h2>Paramètres</h2><button id="btnCloseSettings">Fermer</button></div>
+
+    <section class="adv-only">
+      <h3>Diffusion</h3>
+      <label class="radio"><input type="radio" name="mode" value="mirror">
+        <span><b>Miroir.</b> Toutes les sorties affichent la même chose, en même temps.</span></label>
+      <label class="radio"><input type="radio" name="mode" value="split">
+        <span><b>Éclaté.</b> Chaque cue choisit sa ou ses sorties. Plusieurs médias peuvent jouer en même temps sur des écrans différents.</span></label>
+      <p class="hint" id="modeHint"></p>
+    </section>
+
+    <section>
+      <h3>Sorties</h3>
+      <table id="outTable">
+        <thead><tr><th>Nom</th><th>Écran</th><th>Affichage</th><th>Image de fond</th><th class="adv">Résolution et fréquence</th><th class="adv-only">Correction / réseau</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <button id="btnAddOut" class="adv-only">Ajouter une sortie</button>
+      <p class="hint">En « Auto », une sortie passe en plein écran si elle est sur un écran secondaire, sinon elle s'ouvre en fenêtre. L'image de fond s'affiche quand rien ne joue sur la sortie ; elle est enregistrée avec le show.</p>
+      <p class="hint adv-only">NDI : la sortie est aussi diffusée sur le réseau (30 images/s, sans le son) sous le nom « Point Vidéo - nom de la sortie ». Il faut installer NDI Tools (gratuit) sur ce PC.</p>
+    </section>
+
+    <section class="adv-only">
+      <h3>PC de secours</h3>
+      <p class="hint">Deux PC avec le même show : le principal envoie chaque GO, pause, noir et position au PC de secours, qui joue exactement la même chose en même temps. Si le principal tombe, il suffit de basculer la grille (ou le mélangeur) sur le secours : l'image est déjà là.</p>
+      <div class="atemRow">
+        <label>Ce PC est <select id="peerRole"><option value="off">Seul (pas de secours)</option><option value="main">Le PC principal</option><option value="backup">Le PC de secours</option></select></label>
+        <label>Adresse IP de l'autre PC <input id="peerIp" placeholder="192.168.1.20" spellcheck="false"></label>
+        <label>Port UDP <input type="number" id="peerPort" min="1024" max="65535" value="7400" class="port"></label>
+      </div>
+      <p class="hint" id="peerInfo"></p>
+    </section>
+
+    <section class="adv-only">
+      <h3>Retour plateau</h3>
+      <label class="chk"><input type="checkbox" id="stageOn"> Afficher un retour pour les intervenants : temps restant en très gros, heure et messages de la régie</label>
+      <div class="atemRow">
+        <label>Écran <select id="stageDisp"></select></label>
+        <label>Affichage <select id="stageFull"><option value="auto">Auto</option><option value="full">Plein écran</option><option value="win">Fenêtre</option></select></label>
+      </div>
+    </section>
+
+    <section class="adv-only">
+      <h3>Télécommande (Stream Deck, Companion…)</h3>
+      <p class="hint">Raccourcis globaux : ils marchent même quand Point Vidéo n'est pas au premier plan. Utiliser les touches F13 à F24, que le Stream Deck sait envoyer (action « Raccourci clavier ») et qu'aucun autre logiciel n'utilise. Cliquer dans une case puis appuyer sur la touche voulue.</p>
+      <div id="remoteKeys" class="remote"></div>
+      <label class="chk"><input type="checkbox" id="chkHttp"> Commande par le réseau (requêtes HTTP), port <input type="number" id="httpPort" min="1024" max="65535" value="7333" class="port"></label>
+      <div id="httpInfo" class="hint"></div>
+    </section>
+
+    <section class="adv-only">
+      <h3>OSC et MIDI</h3>
+      <label class="chk"><input type="checkbox" id="oscOn"> Recevoir des commandes OSC (console lumière, QLab, TouchOSC…), port UDP <input type="number" id="oscPort" min="1024" max="65535" value="8000" class="port"></label>
+      <p class="hint" id="oscInfo"></p>
+      <label class="chk"><input type="checkbox" id="midiOn"> Recevoir des commandes MIDI</label>
+      <div class="atemRow"><label>Appareil MIDI <select id="midiInput"></select></label><label class="chk"><input type="checkbox" id="midiPc"> Un Program Change n lance le cue n+1 (PC 0 = cue 1)</label></div>
+      <div id="midiMap" class="remote"></div>
+      <p class="hint" id="midiInfo">Cliquer sur une case, puis appuyer sur la touche ou le bouton du contrôleur MIDI.</p>
+    </section>
+
+    <section class="adv-only">
+      <h3>Mélangeur ATEM</h3>
+      <label class="chk"><input type="checkbox" id="atemEnabled"> Piloter un mélangeur Blackmagic ATEM depuis les cues</label>
+      <div class="atemRow">
+        <label>Adresse IP <input id="atemIp" placeholder="192.168.10.240" spellcheck="false"></label>
+        <label>Bus M/E <select id="atemMe"><option value="0">M/E 1</option><option value="1">M/E 2</option><option value="2">M/E 3</option><option value="3">M/E 4</option></select></label>
+        <span id="atemStatusTxt" class="hint"></span>
+      </div>
+      <p class="hint">Chaque cue peut ensuite envoyer une commande à son début et à sa fin : choisir l'entrée, faire la transition et activer l'audio de cette entrée (bouton « Commandes ATEM… » dans les réglages du cue).</p>
+    </section>
+
+    <section>
+      <h3>Son</h3>
+      <label class="inline">Carte son de sortie <select id="selAudio"></select></label>
+      <div class="atemRow adv-only">
+        <label>Canaux <select id="audioMode"><option value="stereo">Stéréo</option><option value="mono">Mono (gauche et droite mélangés)</option></select></label>
+        <label>Sortie(s) de la carte <select id="audioCh"></select></label>
+      </div>
+      <p class="hint adv-only" id="audioChInfo"></p>
+    </section>
+
+    <section>
+      <h3>Apparence</h3>
+      <div class="seg themes">
+        <button data-theme="dark">Sombre</button>
+        <button data-theme="light">Clair</button>
+      </div>
+      <div class="atemRow">
+        <label>Langue <select id="selLang"><option value="fr">Français 🥐</option><option value="en">English</option></select></label>
+        <label class="chk"><input type="checkbox" id="chkAskLang"> Demander la langue à chaque ouverture</label>
+      </div>
+    </section>
+
+    <section class="adv-only">
+      <h3>Avancé</h3>
+      <label class="chk win-only"><input type="checkbox" id="chkAdvanced"> Régler la résolution et la fréquence (Hz) des écrans de sortie</label>
+      <p class="hint adv win-only">Change le mode d'affichage de Windows pour l'écran choisi. Le mode d'origine revient à la fermeture de Point Vidéo.</p>
+      <label class="chk"><input type="checkbox" id="chkPreload"> Précharger le cue suivant même pendant la lecture</label>
+      <p class="hint">Désactivé (conseillé) : rien ne se charge pendant qu'une vidéo joue, l'image à l'antenne reste parfaitement fluide ; le cue suivant démarre environ 0,2 s après le GO s'il n'a pas pu être préchargé. Activé : départ instantané, avec un risque de micro-saccade sur certains PC au moment où l'on change de cue.</p>
+      <label class="inline">Images par seconde du retour Master
+        <select id="selMonFps"><option>5</option><option>10</option><option>15</option><option>25</option><option>30</option></select>
+      </label>
+    </section>
+    <div class="egg" title="Fait avec soin en France">French AV <span class="flag"><i></i><i></i><i></i></span></div>
+  </div>
+</div>
+
+<div id="checkModal" class="modal" hidden>
+  <div class="dialog narrow">
+    <div class="dhead"><h2>Vérification du show</h2><button id="btnCheckClose">Fermer</button></div>
+    <div id="checkSummary" class="checksum"></div>
+    <ul id="checkList" class="checklist"></ul>
+    <div class="dfoot"><button id="btnCheckAgain">Vérifier à nouveau</button></div>
+  </div>
+</div>
+
+<div id="fxModal" class="modal" hidden>
+  <div class="dialog narrow">
+    <div class="dhead"><h2>Audio avancé <span id="fxCue"></span></h2><button id="btnFxClose">Fermer</button></div>
+    <section>
+      <label class="chk big"><input type="checkbox" id="eqOn"> Égaliseur paramétrique</label>
+      <canvas id="eqCurve" width="1000" height="220"></canvas>
+      <div class="eqBands" id="eqBands"></div>
+    </section>
+    <section>
+      <label class="chk big"><input type="checkbox" id="compOn"> Compresseur <span class="hint">ratio 8:1</span></label>
+      <div class="compRow"><span>Seuil</span><input type="range" id="compTh" min="-60" max="0" step="1"><b id="compThVal"></b></div>
+      <div class="compRow"><span>Réduction de gain</span><div class="grMeter"><i id="grFill"></i><span class="grScale"><em>0</em><em>-6</em><em>-12</em><em>-18</em><em>-24 dB</em></span></div><b id="grVal">–</b></div>
+      <p class="hint" id="fxNote"></p>
+    </section>
+    <div class="dfoot"><button id="btnFxReset">Remettre à plat</button></div>
+  </div>
+</div>
+
+<div id="atemModal" class="modal" hidden>
+  <div class="dialog narrow">
+    <div class="dhead"><h2>Commandes ATEM <span id="atemCue"></span></h2><button id="btnAtemClose">Fermer</button></div>
+    <p class="hint" id="atemConnInfo"></p>
+    <section id="atemStart"></section>
+    <section id="atemEnd"></section>
+  </div>
+</div>
+
+<div id="keepMode" hidden>
+  <span id="keepText"></span>
+  <button id="btnKeepMode" class="primary">Garder</button>
+  <button id="btnRevertMode">Revenir</button>
+</div>
+
+<div id="dispAlert" class="dispAlert" hidden role="alert"><div><b id="dispTitle"></b><span id="dispText"></span></div><button id="dispClose" class="small">OK</button></div>
+<div id="toast"></div>
+<script src="i18n.js"></script>
+<script src="control.js"></script>
+</body>
+</html>
