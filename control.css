@@ -457,3 +457,9 @@ body.mac .win-only { display: none !important; }
 .egg img { width: 150px; height: auto; display: block; }
 .egg > span { display: inline-flex; align-items: center; gap: 7px; }
 .egg:hover { opacity: .9; }
+
+/* Aperçu de la régie : jamais de son, donc pas de bouton de volume dans les commandes de la vidéo */
+#pvVideo::-webkit-media-controls-mute-button,
+#pvVideo::-webkit-media-controls-volume-slider,
+#pvVideo::-webkit-media-controls-volume-control-container,
+#pvVideo::-webkit-media-controls-volume-control-hover-background { display: none !important; }

@@ -722,7 +722,11 @@ $('pvScrub').addEventListener('input', e => {
   requestFrame(c, t, 0, 320);
 });
 $('pvScrub').addEventListener('change', e => { const c = selCue(); if (c) requestFrame(c, num(e.target.value), 60); });
-$('pvVideo').addEventListener('volumechange', e => { if (!e.target.muted) e.target.muted = true; });
+// Aperçu : son coupé en permanence (muet + volume à 0), quoi qu'il arrive
+$('pvVideo').volume = 0;
+$('pvVideo').setAttribute('controlslist', 'nodownload noplaybackrate noremoteplayback');
+$('pvVideo').disablePictureInPicture = true;
+$('pvVideo').addEventListener('volumechange', e => { if (!e.target.muted || e.target.volume) { e.target.muted = true; e.target.volume = 0; } });
 $('pvImg').addEventListener('load', updateCropOverlay);
 
 function previewTime() {
