@@ -1,10 +1,10 @@
-# Point Vidéo 2.9.2
+# Point Vidéo 2.9.3
 
 Video playback for conferences and concerts, on Windows and Mac.
 
 ## Installation (Windows)
 
-1. Run **Installer Point Video 2.9.2.exe**. If Windows shows “Windows protected your PC” (the software is not digitally signed), click “More info” then “Run anyway”.
+1. Run **Installer Point Video 2.9.3.exe**. If Windows shows “Windows protected your PC” (the software is not digitally signed), click “More info” then “Run anyway”.
 2. Installation does not need administrator rights. It creates a shortcut on the Desktop and in the Start menu, and associates `.pvshow` show files.
 3. The installer first asks for its language (French or English).
 4. To uninstall: Windows Settings > Apps, or “Uninstall Point Vidéo” in the Start menu.

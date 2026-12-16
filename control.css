@@ -448,3 +448,12 @@ body.follower #btnGo { opacity: .55; }
 
 /* Mac : options propres à Windows masquées */
 body.mac .win-only { display: none !important; }
+
+/* Logo French AV dans les crédits */
+.madeby { display: inline-flex; align-items: center; gap: 6px; }
+.madeby .favmark { height: 15px; width: auto; display: block; }
+.madeby:hover { opacity: .9; }
+.egg { flex-direction: column; align-items: flex-end; gap: 6px; opacity: .3; }
+.egg img { width: 150px; height: auto; display: block; }
+.egg > span { display: inline-flex; align-items: center; gap: 7px; }
+.egg:hover { opacity: .9; }

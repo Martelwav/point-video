@@ -1093,6 +1093,8 @@ app.on('open-file', (e, f) => {
 // Mac : menu de l'application (copier/coller dans les champs, quitter, fenêtre)
 function macMenu() {
   if (!isMac) return;
+  app.setAboutPanelOptions({ applicationName: 'Point Vidéo', applicationVersion: app.getVersion(), copyright: 'made by French AV',
+    credits: 'Point Vidéo — made by French AV 🇫🇷' });
   const { Menu } = require('electron');
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Point Vidéo', submenu: [{ role: 'about', label: T('À propos de Point Vidéo') }, { type: 'separator' }, { role: 'hide', label: T('Masquer Point Vidéo') },
