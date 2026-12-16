@@ -1,10 +1,14 @@
 # Construit les installeurs de Point Vidéo (Windows, Mac Apple Silicon, Mac Intel)
 # et les publie dans une release GitHub.
-# Pour publier une version : mettre le bon numéro dans package.json, puis pousser un tag vX.Y.Z.
+# Pour publier une version : changer le numéro dans package.json (et les nouveautés dans
+# .github/release-notes.md) et pousser sur main. Si la release vX.Y.Z n'existe pas encore,
+# les installeurs sont construits et la release est créée avec son tag.
 name: Point Vidéo — installeurs
 
 on:
   push:
+    branches: [ main ]
+    paths: [ 'package.json' ]
     tags: [ 'v*' ]
   workflow_dispatch:
 
@@ -16,8 +20,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  check:
+    name: Version à publier
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "La release v$v existe déjà : rien à publier."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
   windows:
     name: Windows x64 (installeur)
+    needs: check
+    if: needs.check.outputs.publish == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +85,8 @@ jobs:
 
   mac:
     name: Mac ${{ matrix.label }}
+    needs: check
+    if: needs.check.outputs.publish == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -104,8 +133,7 @@ jobs:
 
   release:
     name: Release GitHub
-    needs: [ windows, mac ]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [ check, windows, mac ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -117,13 +145,15 @@ jobs:
 
       - name: Notes
         run: |
-          v="${GITHUB_REF_NAME#v}"
+          v="${{ needs.check.outputs.version }}"
           sed "s/__VERSION__/$v/g" .github/release-notes.md > notes.md
           ls -la out
 
       - uses: softprops/action-gh-release@v2
         with:
-          name: Point Vidéo ${{ github.ref_name }}
+          tag_name: v${{ needs.check.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Point Vidéo ${{ needs.check.outputs.version }}
           body_path: notes.md
           files: out/*.zip
           make_latest: true

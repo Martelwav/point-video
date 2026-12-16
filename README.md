@@ -133,7 +133,7 @@ The video on air comes first: the outputs and active decoding take priority over
 
 ## Publier une version / Releasing
 
-Les installeurs sont construits et publiés automatiquement par GitHub Actions (`.github/workflows/release.yml`) : mettre le numéro de version dans `package.json` (et les nouveautés dans `.github/release-notes.md`), puis pousser un tag `vX.Y.Z`. La release contient `Point-Video-X.Y.Z-Windows.zip`, `Point-Video-X.Y.Z-Mac-Apple-Silicon.zip` et `Point-Video-X.Y.Z-Mac-Intel.zip`.
+Les installeurs sont construits et publiés automatiquement par GitHub Actions (`.github/workflows/release.yml`) : mettre le numéro de version dans `package.json` (et les nouveautés dans `.github/release-notes.md`), puis pousser sur `main` : si la release `vX.Y.Z` n'existe pas encore, elle est créée avec son tag. La release contient `Point-Video-X.Y.Z-Windows.zip`, `Point-Video-X.Y.Z-Mac-Apple-Silicon.zip` et `Point-Video-X.Y.Z-Mac-Intel.zip`.
 
 ## Licence
 
