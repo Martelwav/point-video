@@ -1,0 +1,129 @@
+# Construit les installeurs de Point Vidéo (Windows, Mac Apple Silicon, Mac Intel)
+# et les publie dans une release GitHub.
+# Pour publier une version : mettre le bon numéro dans package.json, puis pousser un tag vX.Y.Z.
+name: Point Vidéo — installeurs
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 (installeur)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Dépendances
+        run: npm install --no-audit --no-fund
+
+      - name: Application
+        run: npx electron-builder --win dir --x64 -c.asar=false --publish never
+
+      - name: Installeur NSIS
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) { choco install nsis -y --no-progress; }
+          Copy-Item -Recurse dist\win-unpacked installer\windows\app
+          & $makensis "/DVERSION=$v" installer\windows\pointvideo.nsi
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $dir = "pkg\Point Video $v"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item "installer\windows\Installer Point Video $v.exe" $dir
+          Copy-Item LISEZMOI.md "$dir\LISEZMOI.txt"
+          Copy-Item README.md "$dir\README.txt"
+          Copy-Item -Recurse streamdeck\fr "$dir\Icones Stream Deck (FR)"
+          Copy-Item -Recurse streamdeck\en "$dir\Stream Deck icons (EN)"
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Compress-Archive -Path $dir -DestinationPath "out\Point-Video-$v-Windows.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*.zip
+
+  mac:
+    name: Mac ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest,     arch: arm64, label: Apple-Silicon, name: "Apple Silicon" }
+          - { runner: macos-15-intel,   arch: x64,   label: Intel,         name: "Intel" }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Dépendances
+        run: npm install --no-audit --no-fund
+
+      - name: Application
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --mac dir --${{ matrix.arch }} -c.asar=false -c.productName="Point Vidéo" --publish never
+
+      - name: Signature ad hoc et zip
+        run: |
+          set -e
+          v=$(node -p "require('./package.json').version")
+          app=$(find dist -maxdepth 2 -name "*.app" -type d | head -1)
+          echo "Application : $app"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          dir="pkg/Point Video $v - Mac ${{ matrix.name }}"
+          mkdir -p "$dir" out
+          ditto "$app" "$dir/Point Vidéo.app"
+          cp LISEZMOI.md "$dir/LISEZMOI.txt"
+          cp README.md "$dir/README.txt"
+          cp -R streamdeck/fr "$dir/Icones Stream Deck (FR)"
+          cp -R streamdeck/en "$dir/Stream Deck icons (EN)"
+          ditto -c -k --sequesterRsrc --keepParent "$dir" "out/Point-Video-$v-Mac-${{ matrix.label }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ matrix.arch }}
+          path: out/*.zip
+
+  release:
+    name: Release GitHub
+    needs: [ windows, mac ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Notes
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          sed "s/__VERSION__/$v/g" .github/release-notes.md > notes.md
+          ls -la out
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Point Vidéo ${{ github.ref_name }}
+          body_path: notes.md
+          files: out/*.zip
+          make_latest: true
