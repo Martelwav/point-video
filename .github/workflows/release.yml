@@ -57,7 +57,8 @@ jobs:
         run: npm install --no-audit --no-fund
 
       - name: Application
-        run: npx electron-builder --win dir --x64 -c.asar=false --publish never
+        shell: bash
+        run: npx electron-builder --win dir --x64 --config.asar=false --publish never
 
       - name: Installeur NSIS
         shell: pwsh
