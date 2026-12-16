@@ -23,6 +23,10 @@ Chaque zip contient aussi le mode d'emploi (FR et EN), les icônes Stream Deck e
 
 ### Nouveautés / What's new
 
+**3.0.1** — Mapping : fermeture des masques corrigée. Pour fermer un masque : cliquer sur le premier point (entouré de blanc), double-cliquer, appuyer sur Entrée ou sur le bouton « Fermer le masque ». Retour arrière enlève le dernier point, Échap annule. Entrée ne peut plus lancer un cue pendant le dessin d'un masque. / *Mapping: closing a mask fixed (click the first point, double-click, Enter or “Close the mask”).*
+
+**3.0.0**
+
 - **Mapping vidéo** (mode avancé, encore marqué « bêta ») : jusqu'à 4 projecteurs, assistant (en ligne, en colonne, 2 × 2), zones, fondus de recouvrement avec courbe, gamma et niveau du noir, déformation par grille (trapèze jusqu'à 9 × 9), masques, mire et repères. Une seule fenêtre couvre tous les projecteurs : image parfaitement synchronisée. Vérification des écrans (même fréquence, échelle 100 %, espaces distincts sur Mac) avec correction proposée.
 - **Mirabox N4 Pro / Companion** : module Companion « Point Vidéo » (molettes : choisir le cue avec le nom du suivant, défiler dans le cue avec temps restant et barre, aller à un endroit du cue, volume ; touches GO, pause, noir, cues avec leur nom et leur état).
 - Nouvelles commandes HTTP / OSC : `/select/N`, `/seek/±s`, `/seek/pct/N`, `/volume/N|up|down`, `/live|test|bg/on|off|toggle`, `/state`.

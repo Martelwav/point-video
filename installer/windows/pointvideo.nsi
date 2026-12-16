@@ -8,7 +8,7 @@ SetCompressorDictSize 64
 !define APPDIR "Point Video"
 !define EXE "Point Video.exe"
 !ifndef VERSION
-  !define VERSION "3.0.0"
+  !define VERSION "3.0.1"
 !endif
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PointVideo"
 

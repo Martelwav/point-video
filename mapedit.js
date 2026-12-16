@@ -81,11 +81,12 @@ function mapFill() {
   $('mpBlack').value = o.black; $('mpBlackV').textContent = Math.round(o.black * 100) + ' %';
   $('mpCols').value = String(o.grid.cols); $('mpRows').value = String(o.grid.rows);
   $('mpMask').classList.toggle('on', !!ME.drawing);
+  $('mpMask').textContent = !ME.drawing ? T('Dessiner un masque') : ME.drawing.length >= 3 ? T('Fermer le masque') : T('Annuler le masque');
   $('mpMaskClear').disabled = !(o.masks && o.masks.length);
   const warn = ctlDisp && String(o.displayId) === String(ctlDisp.id);
   $('mapHelp').textContent = ME.view === 'comp'
     ? T('Glisser une zone pour la déplacer, son coin bas droit pour la redimensionner.')
-    : ME.drawing ? T('Cliquer pour poser les points du masque, double-clic ou Entrée pour le fermer, Échap pour annuler.')
+    : ME.drawing ? T('Cliquer pour poser les points du masque. Pour le fermer : cliquer sur le premier point, double-cliquer, Entrée ou « Fermer le masque ». Retour arrière : enlever le dernier point. Échap : annuler.')
     : T('Glisser les points de la grille. Flèches : réglage fin du point choisi (Maj : plus grand pas).') + (warn ? ' ' + T('Attention : cet écran est celui de la régie.') : '');
 }
 $('mpTabs').addEventListener('click', e => {
@@ -132,7 +133,10 @@ const regrid = o => { o.grid = MapMath.resample(o.grid, +$('mpCols').value, +$('
 onField('mpCols', regrid);
 onField('mpRows', regrid);
 $('mpFlat').onclick = () => { const o = curOut(); o.grid = MapMath.flatGrid(o.grid.cols, o.grid.rows); ME.pt = -1; mapChanged(); mapFill(); };
-$('mpMask').onclick = () => { ME.drawing = ME.drawing ? null : []; if (ME.drawing) ME.view = 'out'; mapViewButtons(); mapFill(); mapDraw(); };
+$('mpMask').onclick = () => {
+  if (ME.drawing) { if (ME.drawing.length >= 3) finishMask(); else { ME.drawing = null; ME.hover = null; mapFill(); mapDraw(); } return; }
+  ME.drawing = []; ME.view = 'out'; mapViewButtons(); mapFill(); mapDraw(); mcv.focus();
+};
 $('mpMaskClear').onclick = () => { curOut().masks = []; ME.drawing = null; mapChanged(); mapFill(); };
 
 /* ---------- Assistant ---------- */
@@ -253,6 +257,7 @@ function drawOut(g) {
     if (ME.hover) g.lineTo(...P(ME.hover));
     g.stroke(); g.setLineDash([]);
     ME.drawing.forEach(p => { const q = P(p); g.fillStyle = '#e2433f'; g.fillRect(q[0] - 3, q[1] - 3, 6, 6); });
+    if (ME.drawing.length >= 3) { const q = P(ME.drawing[0]); g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(q[0], q[1], 8, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1; }
   }
   // points de la grille
   o.grid.pts.forEach((p, i) => {
@@ -287,8 +292,12 @@ mcv.addEventListener('pointerdown', e => {
   }
   const F = outFrame(), p = [(mx - F.x) / F.w, (my - F.y) / F.h];
   if (ME.drawing) {
-    if (e.detail >= 2 && ME.drawing.length >= 3) { finishMask(); return; }
-    ME.drawing.push(p); mapDraw(); return;
+    mcv.focus();
+    const d0 = ME.drawing.length ? Math.hypot(F.x + ME.drawing[0][0] * F.w - mx, F.y + ME.drawing[0][1] * F.h - my) : 1e9;
+    if (ME.drawing.length >= 3 && d0 < 12) { finishMask(); return; }
+    const last = ME.drawing[ME.drawing.length - 1];
+    if (last && Math.hypot(F.x + last[0] * F.w - mx, F.y + last[1] * F.h - my) < 4) return;   // même endroit (double-clic)
+    ME.drawing.push(p); mapFill(); mapDraw(); return;
   }
   const o = curOut();
   let best = -1, bd = 14;
@@ -312,6 +321,7 @@ mcv.addEventListener('pointermove', e => {
   }
   mapChanged();
 });
+mcv.addEventListener('dblclick', e => { if (ME.drawing && ME.drawing.length >= 3) { e.preventDefault(); finishMask(); } });
 const endDrag = () => { if (ME.drag) { ME.drag = null; mapFill(); } };
 mcv.addEventListener('pointerup', endDrag);
 mcv.addEventListener('pointercancel', endDrag);
@@ -320,12 +330,15 @@ function finishMask() {
   if (ME.drawing && ME.drawing.length >= 3) { o.masks = [...(o.masks || []), ME.drawing]; mapChanged(); }
   ME.drawing = null; ME.hover = null; mapFill(); mapDraw();
 }
+document.addEventListener('keydown', e => {
+  if (!ME.drawing || $('mapModal').hidden) return;
+  if (e.target && e.target.matches && e.target.matches('input, select, textarea')) return;
+  if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finishMask(); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ME.drawing = null; ME.hover = null; mapFill(); mapDraw(); }
+  else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); e.stopPropagation(); ME.drawing.pop(); mapFill(); mapDraw(); }
+}, true);
 mcv.addEventListener('keydown', e => {
-  if (ME.drawing) {
-    if (e.key === 'Enter') { e.preventDefault(); finishMask(); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ME.drawing = null; mapFill(); mapDraw(); }
-    return;
-  }
+  if (ME.drawing) return;
   if (ME.view !== 'out' || ME.pt < 0) return;
   const step = e.shiftKey ? 0.01 : 0.001, k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (!k) return;
