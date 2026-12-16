@@ -40,6 +40,9 @@
   </div>
   <script src="i18n.js"></script>
   <script>I18N.translateDom();</script>
+  <script>window.MAPPING = new URLSearchParams(location.search).get('map') === '1';</script>
   <script src="output.js"></script>
+  <script src="mapmath.js"></script>
+  <script src="mapping.js"></script>
 </body>
 </html>

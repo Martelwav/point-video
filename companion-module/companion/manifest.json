@@ -1,0 +1,17 @@
+{
+  "$schema": "../node_modules/@companion-module/base/assets/manifest.schema.json",
+  "id": "frenchav-pointvideo",
+  "name": "frenchav-pointvideo",
+  "shortname": "pointvideo",
+  "description": "Point Vidéo (French AV) : GO, cues, temps restant, défilement dans le cue, volume. Préréglages pour Stream Deck et Mirabox N4 Pro.",
+  "version": "0.0.0",
+  "license": "MIT",
+  "repository": "git+https://github.com/Martelwav/point-video.git",
+  "bugs": "https://github.com/Martelwav/point-video/issues",
+  "maintainers": [{ "name": "French AV" }],
+  "legacyIds": [],
+  "runtime": { "type": "node22", "api": "nodejs-ipc", "apiVersion": "0.0.0", "entrypoint": "../main.js" },
+  "manufacturer": "French AV",
+  "products": ["Point Vidéo"],
+  "keywords": ["playback", "video", "régie", "lecteur"]
+}

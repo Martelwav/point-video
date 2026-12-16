@@ -1,10 +1,10 @@
-# Point Vidéo 2.9.3
+# Point Vidéo 3.0.0
 
 Lecteur vidéo de régie pour conférences et concerts, sous Windows et Mac.
 
 ## Installation (Windows)
 
-1. Lancer **Installer Point Video 2.9.3.exe**. Si Windows affiche « Windows a protégé votre ordinateur » (le logiciel n'est pas signé numériquement), cliquer sur « Informations complémentaires » puis « Exécuter quand même ».
+1. Lancer **Installer Point Video 3.0.0.exe**. Si Windows affiche « Windows a protégé votre ordinateur » (le logiciel n'est pas signé numériquement), cliquer sur « Informations complémentaires » puis « Exécuter quand même ».
 2. L'installation ne demande pas de droits administrateur. Elle crée un raccourci sur le Bureau et dans le menu Démarrer, et associe les fichiers de show `.pvshow`.
 3. L'installateur demande d'abord sa langue (français ou anglais).
 4. Pour désinstaller : Paramètres Windows > Applications, ou « Désinstaller Point Vidéo » dans le menu Démarrer.
@@ -12,7 +12,7 @@ Lecteur vidéo de régie pour conférences et concerts, sous Windows et Mac.
 ## Sur Mac
 
 - Deux versions : **Apple Silicon** (Mac M1, M2, M3, M4…) et **Intel**. Pour savoir laquelle prendre : menu Pomme > À propos de ce Mac (ligne « Puce » = Apple Silicon, « Processeur Intel » = Intel).
-- Dézipper, puis glisser **Point Vidéo** dans le dossier Applications.
+- Dézipper, puis glisser **Point Vidéo** dans le dossier Applications. Depuis la version 3.0.0, l'appli s'appelle « Point Video.app » sur le disque (le Finder et le Dock affichent « Point Vidéo ») : mettre l'ancienne « Point Vidéo » à la corbeille, les réglages sont conservés.
 - Premier lancement : le logiciel n'est pas signé par Apple, macOS le bloque une première fois. Ouvrir Réglages Système > Confidentialité et sécurité, puis « Ouvrir quand même » en bas de la page (sur les anciens macOS : clic droit sur l'app > Ouvrir). Ensuite il s'ouvre normalement.
 - **Retour Master** : macOS demande l'autorisation « Enregistrement de l'écran » pour afficher la vidéo des sorties dans la fenêtre principale. L'accepter puis relancer Point Vidéo.
 - **Réseau local** : accepter la demande d'accès au réseau local (ATEM, OSC, HTTP, PC de secours).
@@ -91,7 +91,36 @@ Paramètres > Retour plateau : une fenêtre pour un écran retour ou une TV au p
 - **NDI** (Paramètres → Sorties) : la sortie est aussi diffusée sur le réseau, sans le son, à 30 images/s, sous le nom « Point Vidéo - nom de la sortie ». Il faut installer **NDI Tools** (gratuit, ndi.video) sur le PC.
 - **PC de secours** : deux PC avec le même show (copier le fichier .pvshow et les médias). Sur l'un choisir « PC principal », sur l'autre « PC de secours », et indiquer l'adresse IP de l'autre PC (port UDP 7400, à autoriser dans le pare-feu Windows). Le secours joue la même chose en même temps et se recale tout seul. Voyant en bas : vert = relié, orange = shows différents, rouge = perdu. Si le principal tombe, le secours continue ; « Prendre la main » le rend autonome.
 
+## Mapping vidéo (mode avancé, bêta)
+
+1. **Paramètres → Diffusion → Mapping (bêta)**, puis **Ouvrir les réglages du mapping** (ou le bouton **Mapping** en haut).
+2. **Assistant** : nombre de projecteurs (1 à 4), disposition (en ligne, en colonne, 2 × 2, indépendants), résolution des projecteurs et recouvrement en pixels → **Appliquer**. La composition, les zones, les fondus et les écrans sont calculés.
+3. Pour chaque projecteur : l'**écran** (sortie de la carte graphique), la **zone** de la composition, la **rotation** et les **miroirs**, les **fondus** (gauche, droite, haut, bas), la **courbe**, le **gamma** et le **niveau du noir**.
+4. **Déformation** : glisser les points de la grille (2 × 2 = trapèze, jusqu'à 9 × 9 pour une surface bombée ou irrégulière). Flèches pour le réglage fin.
+5. **Masques** : dessiner des zones à éteindre (clics, puis Entrée).
+6. **Mire** et **Repères** pour caler les projecteurs. Tout est appliqué en direct et enregistré sur ce PC (le mapping dépend de la salle, pas du show).
+
+L'écran où se trouve la fenêtre de régie ne peut pas servir de projecteur (la fenêtre du mapping le recouvrirait). En cas de souci, **Ctrl+Maj+F12** (Cmd+Maj+F12 sur Mac) masque ou réaffiche toutes les sorties.
+
+La vidéo n'est décodée **qu'une seule fois** et une seule fenêtre couvre tous les projecteurs : ils restent parfaitement synchronisés, même dans les zones de recouvrement.
+
+**Écrans** : les projecteurs doivent être à la même fréquence et à la même échelle d'affichage (100 %) dans Windows ; sur Mac, « Les écrans disposent d'espaces distincts » doit être désactivé (Réglages Système > Bureau et Dock). Point Vidéo le vérifie et l'affiche en haut des réglages du mapping, avec un bouton pour corriger (fréquence : changée directement, retour automatique au bout de 12 s si l'image disparaît ; échelle : ouvre les paramètres d'affichage de Windows ; Mac : change l'option après confirmation, à prendre en compte en fermant la session). Un boîtier comme le Datapath Fx4 ou NVIDIA Mosaic / AMD Eyefinity fonctionne aussi : Point Vidéo voit alors un seul grand écran.
+
+## Mirabox N4 Pro / Companion
+
+Le dossier **Companion** du zip contient le module « Point Vidéo » pour [Companion](https://bitfocus.io/companion) (3.4 ou plus récent).
+
+1. Dans Point Vidéo : **Paramètres → Télécommande → Serveur HTTP** (mode avancé).
+2. Dans Companion : **Modules → Importer un module** → `frenchav-pointvideo-1.0.0.tgz`, puis ajouter une connexion « Point Vidéo » (adresse IP du PC Point Vidéo, port 7333).
+3. N4 Pro : quitter le logiciel Mirabox, activer « Mirabox Stream Dock » dans **Surfaces**, puis glisser les préréglages :
+   - **N4 Pro / molettes** sur les 4 boutons de la barre tactile : choisir le cue (nom du cue suivant, appui = GO), défiler ±2 s (temps restant + barre, appui = pause), choisir un endroit du cue (repère sur la barre, appui = y aller), volume ;
+   - **Transport** et **Cues** sur les 10 touches : GO, pause, noir, cues avec leur nom (rouge à l'antenne, vert = prochain GO).
+
+Avancer dans un cue est refusé en mode live, comme la barre de progression. Détails : `Companion/LISEZMOI.txt`.
+
 ## Protections
+
+- L'écran où se trouve la régie n'est jamais recouvert par une sortie en plein écran ni par le mapping. **Ctrl+Maj+F12** (Cmd+Maj+F12 sur Mac) masque ou réaffiche toutes les sorties.
 
 - Une seule fenêtre Point Vidéo à la fois : le relancer ramène la fenêtre ouverte.
 - Si une sortie plante, elle se relance seule et reprend la vidéo là où elle en était ; si la fenêtre de régie plante, elle se recharge sans couper les sorties.

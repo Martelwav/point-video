@@ -44,6 +44,7 @@
     <button id="btnLock" class="lock" title="Mode live : verrouille l'édition (Ctrl+L)"><span class="lk"></span><span id="lockTxt">Édition</span></button>
     <span id="modeBadge" class="modebadge adv-only"></span>
     <button id="btnMonitor" class="tog adv-only" title="Retour vidéo des sorties (M)">Master</button>
+    <button id="btnMapping" class="tog adv-only map-only edit-only" title="Réglages du mapping vidéo">Mapping</button>
     <button id="btnBg" class="tog edit-only" title="Afficher l'image de fond quand rien ne joue (la première fois : choisir l'image)">Fond</button>
     <button id="btnTest" class="tog edit-only" title="Afficher la mire sur les sorties">Mire</button>
     <label class="vol">Volume <input type="range" id="rngMaster" min="0" max="100" value="100"><span id="masterVal">100</span></label>
@@ -240,6 +241,72 @@
   </div>
 </footer>
 
+<div id="mapModal" class="modal" hidden>
+  <div class="dialog mapDialog">
+    <div class="dhead">
+      <h2>Mapping <span class="betaTag">bêta</span></h2>
+      <div class="mapHeadBtns">
+        <button id="mapTest" class="tog" title="Afficher la mire sur les projecteurs">Mire</button>
+        <button id="mapIds" class="tog" title="Entourer chaque projecteur de sa couleur">Repères</button>
+        <button id="mapRevert" title="Revenir aux réglages d'avant l'ouverture">Annuler les modifications</button>
+        <button id="mapClose" class="primary">Fermer</button>
+      </div>
+    </div>
+    <div id="mapWarn" class="mapWarn" hidden></div>
+    <div class="mapBody">
+      <div class="mapSide">
+        <section>
+          <h3>Composition</h3>
+          <div class="mapRow"><label>Largeur <input type="number" id="mcW" min="64" max="16384"></label><label>Hauteur <input type="number" id="mcH" min="64" max="16384"></label></div>
+          <p class="hint">L'image virtuelle sur laquelle les cues sont joués. Chaque projecteur en affiche une zone.</p>
+        </section>
+        <section>
+          <h3>Assistant</h3>
+          <div class="mapRow">
+            <label>Projecteurs <select id="maN"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+            <label>Disposition <select id="maLay"><option value="h">En ligne</option><option value="v">En colonne</option><option value="g">2 × 2</option><option value="i">Indépendants</option></select></label>
+          </div>
+          <div class="mapRow">
+            <label>Projecteur (px) <span class="pair"><input type="number" id="maW" value="1920"> × <input type="number" id="maH" value="1080"></span></label>
+            <label>Recouvrement (px) <input type="number" id="maOv" value="240" min="0"></label>
+          </div>
+          <label class="chk"><input type="checkbox" id="maPortrait"> Projecteurs en portrait (tournés de 90°)</label>
+          <button id="maApply">Appliquer</button>
+          <p class="hint">« Indépendants » : chaque projecteur affiche sa propre zone, sans recouvrement (projection autour d'un objet).</p>
+        </section>
+        <section>
+          <h3>Projecteurs</h3>
+          <div id="mpTabs" class="mpTabs"></div>
+          <div id="mpEdit">
+            <div class="mapRow"><label>Nom <input id="mpName" maxlength="40"></label><label>Écran <select id="mpDisp"></select></label></div>
+            <h4>Zone de la composition</h4>
+            <div class="mapRow four"><label>X <input type="number" id="mpX"></label><label>Y <input type="number" id="mpY"></label><label>Largeur <input type="number" id="mpW"></label><label>Hauteur <input type="number" id="mpH"></label></div>
+            <div class="mapRow"><label>Rotation <select id="mpRot"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
+              <span class="chks"><label class="chk"><input type="checkbox" id="mpFH"> Miroir horizontal</label><label class="chk"><input type="checkbox" id="mpFV"> Miroir vertical</label></span></div>
+            <h4>Fondus de recouvrement (px)</h4>
+            <div class="mapRow four"><label>Gauche <input type="number" id="mpBL" min="0"></label><label>Droite <input type="number" id="mpBR" min="0"></label><label>Haut <input type="number" id="mpBT" min="0"></label><label>Bas <input type="number" id="mpBB" min="0"></label></div>
+            <label class="slider">Courbe du fondu <input type="range" id="mpCurve" min="0.5" max="4" step="0.05"><span id="mpCurveV"></span></label>
+            <label class="slider">Gamma du projecteur <input type="range" id="mpGamma" min="1" max="3" step="0.05"><span id="mpGammaV"></span></label>
+            <label class="slider">Relever le noir hors recouvrement <input type="range" id="mpBlack" min="0" max="0.3" step="0.005"><span id="mpBlackV"></span></label>
+            <h4>Déformation</h4>
+            <div class="mapRow"><label>Grille <span class="pair"><select id="mpCols"></select> × <select id="mpRows"></select></span></label><button id="mpFlat">Remettre à plat</button></div>
+            <h4>Masques</h4>
+            <div class="mapRow"><button id="mpMask" class="tog">Dessiner un masque</button><button id="mpMaskClear">Effacer les masques</button></div>
+          </div>
+        </section>
+      </div>
+      <div class="mapMain">
+        <div class="mapViews seg">
+          <button data-mview="out" class="on">Déformation du projecteur</button>
+          <button data-mview="comp">Composition</button>
+        </div>
+        <canvas id="mapCanvas" tabindex="0"></canvas>
+        <p class="hint" id="mapHelp"></p>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="warpModal" class="modal" hidden>
   <div class="dialog small">
     <div class="dhead"><h2 id="warpTitle">Correction de trapèze</h2><button id="warpCancel">Annuler</button></div>
@@ -270,10 +337,13 @@
         <span><b>Miroir.</b> Toutes les sorties affichent la même chose, en même temps.</span></label>
       <label class="radio"><input type="radio" name="mode" value="split">
         <span><b>Éclaté.</b> Chaque cue choisit sa ou ses sorties. Plusieurs médias peuvent jouer en même temps sur des écrans différents.</span></label>
+      <label class="radio"><input type="radio" name="mode" value="mapping">
+        <span><b>Mapping (bêta).</b> Une seule image (la composition) répartie sur jusqu'à 4 projecteurs : zones, rotation, déformation par grille, fondus de recouvrement et masques.</span></label>
       <p class="hint" id="modeHint"></p>
+      <p class="map-only"><button id="btnMappingOpen" class="primary">Ouvrir les réglages du mapping</button></p>
     </section>
 
-    <section>
+    <section class="no-map">
       <h3>Sorties</h3>
       <table id="outTable">
         <thead><tr><th>Nom</th><th>Écran</th><th>Affichage</th><th>Image de fond</th><th class="adv">Résolution et fréquence</th><th class="adv-only">Correction / réseau</th><th></th></tr></thead>
@@ -415,5 +485,7 @@
 <div id="toast"></div>
 <script src="i18n.js"></script>
 <script src="control.js"></script>
+<script src="mapmath.js"></script>
+<script src="mapedit.js"></script>
 </body>
 </html>

@@ -1,10 +1,10 @@
-# Point Vidéo 2.9.3
+# Point Vidéo 3.0.0
 
 Video playback for conferences and concerts, on Windows and Mac.
 
 ## Installation (Windows)
 
-1. Run **Installer Point Video 2.9.3.exe**. If Windows shows “Windows protected your PC” (the software is not digitally signed), click “More info” then “Run anyway”.
+1. Run **Installer Point Video 3.0.0.exe**. If Windows shows “Windows protected your PC” (the software is not digitally signed), click “More info” then “Run anyway”.
 2. Installation does not need administrator rights. It creates a shortcut on the Desktop and in the Start menu, and associates `.pvshow` show files.
 3. The installer first asks for its language (French or English).
 4. To uninstall: Windows Settings > Apps, or “Uninstall Point Vidéo” in the Start menu.
@@ -12,7 +12,7 @@ Video playback for conferences and concerts, on Windows and Mac.
 ## On Mac
 
 - Two versions: **Apple Silicon** (M1, M2, M3, M4… Macs) and **Intel**. To know which one: Apple menu > About This Mac (“Chip” line = Apple Silicon, “Processor … Intel” = Intel).
-- Unzip, then drag **Point Vidéo** into the Applications folder.
+- Unzip, then drag **Point Vidéo** into the Applications folder. Since version 3.0.0 the app is called “Point Video.app” on disk (Finder and Dock show “Point Vidéo”): move the old “Point Vidéo” to the Trash, settings are kept.
 - First launch: the software is not signed by Apple, so macOS blocks it once. Open System Settings > Privacy & Security, then “Open Anyway” at the bottom of the page (on older macOS: right-click the app > Open). After that it opens normally.
 - **Master monitor**: macOS asks for “Screen Recording” permission to show the outputs' video in the main window. Allow it, then restart Point Vidéo.
 - **Local network**: accept the local network access request (ATEM, OSC, HTTP, backup PC).
@@ -92,7 +92,36 @@ Settings > Stage display: a window for a confidence monitor or a TV at the lecte
 - **NDI** (Settings → Outputs): the output is also sent over the network, without sound, at 30 frames/s, under the name “Point Vidéo - output name”. **NDI Tools** (free, ndi.video) must be installed on the PC.
 - **Backup PC**: two PCs with the same show (copy the .pvshow file and the media). On one choose “The main PC”, on the other “The backup PC”, and enter the other PC's IP address (UDP port 7400, to allow in the Windows firewall). The backup plays the same thing at the same time and re-syncs by itself. Light at the bottom: green = linked, orange = different shows, red = lost. If the main PC fails, the backup keeps going; “Take over” makes it independent.
 
+## Video mapping (advanced mode, beta)
+
+1. **Settings → Output mode → Mapping (beta)**, then **Open mapping settings** (or the **Mapping** button at the top).
+2. **Wizard**: number of projectors (1 to 4), layout (row, column, 2 × 2, independent), projector resolution and overlap in pixels → **Apply**. Composition, zones, blends and screens are worked out for you.
+3. For each projector: **screen** (graphics card output), **zone** of the composition, **rotation** and **mirrors**, **blends** (left, right, top, bottom), **curve**, **gamma** and **black level**.
+4. **Warp**: drag the grid points (2 × 2 = keystone, up to 9 × 9 for curved or irregular surfaces). Arrow keys for fine adjustment.
+5. **Masks**: draw areas to black out (clicks, then Enter).
+6. **Test pattern** and **IDs** to line up the projectors. Everything applies live and is saved on this computer (mapping depends on the venue, not the show).
+
+The screen showing the control window can't be used as a projector (the mapping window would cover it). If something goes wrong, **Ctrl+Shift+F12** (Cmd+Shift+F12 on Mac) hides or shows all outputs.
+
+The video is decoded **only once** and a single window covers all projectors: they stay perfectly in sync, even in the overlaps.
+
+**Screens**: projectors must use the same refresh rate and the same display scale (100%) in Windows; on Mac, “Displays have separate Spaces” must be off (System Settings > Desktop & Dock). Point Vidéo checks this and shows it at the top of the mapping settings, with a button to fix it.
+
+## Mirabox N4 Pro / Companion
+
+The **Companion** folder of the zip contains the “Point Vidéo” module for [Companion](https://bitfocus.io/companion) (3.4 or later).
+
+1. In Point Vidéo: **Settings → Remote → HTTP server** (advanced mode).
+2. In Companion: **Modules → Import module** → `frenchav-pointvideo-1.0.0.tgz`, then add a “Point Vidéo” connection (IP address of the Point Vidéo computer, port 7333).
+3. N4 Pro: quit the Mirabox software, enable “Mirabox Stream Dock” in **Surfaces**, then drag the presets:
+   - **N4 Pro / molettes** onto the 4 touch-strip buttons: pick the cue (next cue name, press = GO), scrub ±2 s (time left + bar, press = pause), pick a spot in the cue (marker on the bar, press = go there), volume;
+   - **Transport** and **Cues** onto the 10 keys: GO, pause, black, cues with their name (red on air, green = next GO).
+
+Moving within a cue is refused in live mode, like the progress bar. Details: `Companion/LISEZMOI.txt`.
+
 ## Safeguards
+
+- The screen showing the control window is never covered by a full-screen output or by the mapping. **Ctrl+Shift+F12** (Cmd+Shift+F12 on Mac) hides or shows all outputs.
 
 - Only one Point Vidéo window at a time: launching it again brings the open window to the front.
 - If an output crashes, it restarts by itself and resumes the video where it was; if the control window crashes, it reloads without cutting the outputs.

@@ -28,6 +28,9 @@ let tokenSeq = 0;
 
 const clamp01 = x => Math.max(0, Math.min(1, x));
 const toControl = msg => api.toControl({ ...msg, out: OUT_ID });
+// Contexte WebGL perdu (pilote graphique réinitialisé, mise en veille…) : la sortie est recréée et reprend la lecture
+let gpuLost = false;
+window.addEventListener('webglcontextlost', e => { e.preventDefault(); if (gpuLost) return; gpuLost = true; setTimeout(() => api.gpuLost && api.gpuLost(), 300); }, true);
 
 /* ====================================================================== */
 /*  Audio Web Audio (moteur ffmpeg)                                        */
@@ -412,7 +415,8 @@ class FfPlayer {
     const c = this.el = document.createElement('canvas');
     c.className = 'media';
     c.width = w; c.height = h;
-    const gl = this.gl = c.getContext('webgl', { alpha: true, premultipliedAlpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+    const gl = this.gl = c.getContext('webgl', { alpha: true, premultipliedAlpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance',
+      preserveDrawingBuffer: !!window.MAPPING });   // en mapping, l'image est recopiée dans la composition
     if (!gl) { this.glFail = true; return; }
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
     const prog = gl.createProgram();
@@ -1102,7 +1106,8 @@ api.onCmd(m => {
   switch (m.type) {
     case 'preload': preload(m.cue); break;
     case 'policy': preloadWhilePlaying = !!m.preloadWhilePlaying; break;
-    case 'warp': warp = m.warp || null; applyWarp(); break;
+    case 'warp': if (!window.MAPPING) { warp = m.warp || null; applyWarp(); } break;
+    case 'mapping': case 'mapviews': case 'mapids': if (window.mappingCommand) window.mappingCommand(m); break;
     case 'seek':
       layers.forEach(L => {
         if (L.role !== 'active' || !L.cue || L.cue.id !== m.cueId || !L.player.seekTo) return;

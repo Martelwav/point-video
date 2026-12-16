@@ -76,6 +76,9 @@ jobs:
           Copy-Item README.md "$dir\README.txt"
           Copy-Item -Recurse streamdeck\fr "$dir\Icones Stream Deck (FR)"
           Copy-Item -Recurse streamdeck\en "$dir\Stream Deck icons (EN)"
+          New-Item -ItemType Directory -Force -Path "$dir\Companion" | Out-Null
+          Copy-Item companion-module\frenchav-pointvideo-*.tgz "$dir\Companion"
+          Copy-Item companion-module\companion\HELP.md "$dir\Companion\LISEZMOI.txt"
           New-Item -ItemType Directory -Force -Path out | Out-Null
           Compress-Archive -Path $dir -DestinationPath "out\Point-Video-$v-Windows.zip"
 
@@ -85,6 +88,9 @@ jobs:
           path: out/*.zip
 
   mac:
+    # Chaque version Mac est construite sur un Mac de la même architecture : la version Apple Silicon
+    # est construite sur un Mac Apple Silicon. Si la machine
+    # Apple Silicon n'est pas obtenue (GitHub saturé), relancer le job qui a échoué.
     name: Mac ${{ matrix.label }}
     needs: check
     if: needs.check.outputs.publish == 'true'
@@ -93,8 +99,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-latest,     arch: arm64, label: Apple-Silicon, name: "Apple Silicon" }
-          - { runner: macos-15-intel,   arch: x64,   label: Intel,         name: "Intel" }
+          - { runner: macos-latest,   arch: arm64, want: arm64,  label: Apple-Silicon, name: "Apple Silicon" }
+          - { runner: macos-15-intel, arch: x64,   want: x86_64, label: Intel,         name: "Intel" }
     steps:
       - uses: actions/checkout@v4
 
@@ -102,13 +108,18 @@ jobs:
         with:
           node-version: 22
 
+      - name: Vérifier la machine
+        run: |
+          uname -m
+          [ "$(uname -m)" = "${{ matrix.want }}" ] || { echo "Machine $(uname -m) au lieu de ${{ matrix.want }}"; exit 1; }
+
       - name: Dépendances
         run: npm install --no-audit --no-fund
 
       - name: Application
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac dir --${{ matrix.arch }} -c.asar=false -c.productName="Point Vidéo" --publish never
+        run: npx electron-builder --mac dir --${{ matrix.arch }} -c.asar=false --publish never
 
       - name: Signature ad hoc et zip
         run: |
@@ -118,13 +129,25 @@ jobs:
           echo "Application : $app"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
+          # Le module NDI (koffi) doit être celui de cette architecture
+          k=$(find "$app" -name koffi.node -path "*darwin*${{ matrix.arch }}*" | head -1)
+          [ -n "$k" ] && lipo -archs "$k" | grep -q "${{ matrix.want }}" || { echo "koffi ${{ matrix.arch }} absent"; find "$app" -name koffi.node; exit 1; }
+          # Nom de l'appli sans accents (un nom accentué faisait planter la bêta au démarrage sur macOS).
+          # Le nom affiché (Finder, Dock) garde les accents.
           dir="pkg/Point Video $v - Mac ${{ matrix.name }}"
           mkdir -p "$dir" out
-          ditto "$app" "$dir/Point Vidéo.app"
+          ditto "$app" "$dir/Point Video.app"
+          # Démarrage réel de l'appli publiée (quelques secondes) : un plantage au lancement fait échouer la construction
+          PV_LANG=fr "$dir/Point Video.app/Contents/MacOS/Point Video" & pid=$!
+          sleep 12
+          if kill -0 $pid 2>/dev/null; then echo "Démarrage OK"; kill $pid; sleep 2; kill -9 $pid 2>/dev/null || true; else wait $pid || true; echo "L'appli s'est arrêtée au démarrage"; exit 1; fi
           cp LISEZMOI.md "$dir/LISEZMOI.txt"
           cp README.md "$dir/README.txt"
           cp -R streamdeck/fr "$dir/Icones Stream Deck (FR)"
           cp -R streamdeck/en "$dir/Stream Deck icons (EN)"
+          mkdir -p "$dir/Companion"
+          cp companion-module/frenchav-pointvideo-*.tgz "$dir/Companion/"
+          cp companion-module/companion/HELP.md "$dir/Companion/LISEZMOI.txt"
           ditto -c -k --sequesterRsrc --keepParent "$dir" "out/Point-Video-$v-Mac-${{ matrix.label }}.zip"
 
       - uses: actions/upload-artifact@v4
@@ -156,5 +179,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: Point Vidéo ${{ needs.check.outputs.version }}
           body_path: notes.md
-          files: out/*.zip
+          files: |
+            out/*.zip
+            companion-module/frenchav-pointvideo-*.tgz
           make_latest: true

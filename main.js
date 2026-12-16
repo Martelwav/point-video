@@ -1,14 +1,41 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, screen, session, powerSaveBlocker, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, screen, session, powerSaveBlocker, globalShortcut, shell } = require('electron');
+// Appli installée : les messages (console, avertissements, erreurs imprévues) vont dans un fichier journal et jamais
+// dans la sortie standard. Lancée depuis le Finder, l'écriture dans la console pouvait faire planter l'appli au
+// démarrage (macOS 26). Journal : ~/Library/Logs/Point Vidéo Bêta/main.log (Mac), %APPDATA%\Point Vidéo Bêta\logs (Windows).
+if (app.isPackaged || process.env.PV_LOGFILE) {
+  const fsx = require('fs'), px = require('path');
+  let file = null;
+  const txt = a => (a instanceof Error ? a.stack || String(a) : typeof a === 'string' ? a : (() => { try { return JSON.stringify(a); } catch { return String(a); } })());
+  const write = (lvl, args) => {
+    try {
+      if (!file) { const dir = process.env.PV_LOGFILE ? px.dirname(process.env.PV_LOGFILE) : app.getPath('logs'); fsx.mkdirSync(dir, { recursive: true }); file = process.env.PV_LOGFILE || px.join(dir, 'main.log'); try { if (fsx.statSync(file).size > 2e6) fsx.renameSync(file, file + '.old'); } catch {} }
+      fsx.appendFileSync(file, `${new Date().toISOString()} ${lvl} ${args.map(txt).join(' ')}\n`);
+    } catch {}
+  };
+  for (const k of ['log', 'info', 'warn', 'error', 'debug', 'trace']) console[k] = (...a) => write(k, a);
+  process.removeAllListeners('warning');
+  process.on('warning', w => write('warning', [w]));
+  process.on('uncaughtException', e => write('uncaught', [e]));
+  process.on('unhandledRejection', e => write('rejection', [e]));
+  write('start', [app.getVersion(), process.platform, process.arch, process.versions.electron]);
+  global.pvMark = m => { if (process.env.PV_LOGFILE) write('mark', [m]); };
+}
+const pvMark = m => { try { global.pvMark && global.pvMark(m); } catch {} };
 const http = require('http');
 const dgram = require('dgram');
 const os = require('os');
 const I18N = require('./i18n');
 const { T, L } = I18N;
 
-app.setName('Point Vidéo');
+// Version bêta : autre nom, donc autre dossier de réglages et autre instance (installable à côté de la version normale)
+const BETA = (() => { try { return !!require('./package.json').beta; } catch { return false; } })();
+pvMark('avant setName');
+app.setName(BETA ? 'Point Vidéo Bêta' : 'Point Vidéo');
+pvMark('avant lock');
 // Une seule instance : relancer Point Vidéo ramène la fenêtre existante (et ouvre le show double-cliqué)
 const gotLock = process.env.PV_MULTI ? true : app.requestSingleInstanceLock();
+pvMark('lock ' + gotLock);
 if (!gotLock) app.quit();
 if (process.env.PV_USERDATA) app.setPath('userData', process.env.PV_USERDATA);
 if (process.platform === 'win32') app.setAppUserModelId('fr.pointvideo.app');
@@ -16,6 +43,7 @@ const path = require('path');
 const fs = require('fs');
 const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
+pvMark("const crypto = require('crypto");
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -43,6 +71,7 @@ let quitting = false;
 
 const send = (win, channel, msg) => { if (win && !win.isDestroyed()) win.webContents.send(channel, msg); };
 const preloadPath = path.join(__dirname, 'preload.js');
+pvMark('const preloadPath = path.join(');
 const iconPath = path.join(__dirname, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'];
 
@@ -89,7 +118,189 @@ function boostPlayback() {
   for (const o of outputs.values()) if (!o.win.isDestroyed()) setPid(o.win.webContents.getOSProcessId(), PRIO.PRIORITY_ABOVE_NORMAL);
   try { app.getAppMetrics().filter(m => m.type === 'GPU').forEach(m => setPid(m.pid, PRIO.PRIORITY_ABOVE_NORMAL)); } catch {}
 }
-const effOutputs = () => (simple() ? config.outputs.slice(0, 1) : config.outputs);
+const mappingOn = () => !simple() && config.mode === 'mapping';
+const MAP_OUT = () => ({ id: 'map', name: T('Mapping'), displayId: null, fullscreen: null, map: true });
+const effOutputs = () => (simple() ? config.outputs.slice(0, 1) : mappingOn() ? [MAP_OUT()] : config.outputs);
+
+/* ---------- Mapping : réglages ---------- */
+const clampN = (v, a, b, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(a, Math.min(b, v)) : d; };
+function normMapping(m) {
+  m = m && typeof m === 'object' ? m : {};
+  const comp = { w: clampN(m.comp && m.comp.w, 64, 16384, 1920) | 0, h: clampN(m.comp && m.comp.h, 64, 16384, 1080) | 0 };
+  const outs = (Array.isArray(m.outputs) ? m.outputs : []).slice(0, 4).map((o, i) => {
+    o = o || {};
+    const src = o.src || {};
+    const g = o.grid || {};
+    const cols = clampN(g.cols, 2, 9, 2) | 0, rows = clampN(g.rows, 2, 9, 2) | 0;
+    let pts = Array.isArray(g.pts) && g.pts.length === cols * rows ? g.pts.map(p => [clampN(p && p[0], -1, 2, 0), clampN(p && p[1], -1, 2, 0)]) : null;
+    if (!pts) { pts = []; for (let j = 0; j < rows; j++) for (let k = 0; k < cols; k++) pts.push([k / (cols - 1), j / (rows - 1)]); }
+    const b = o.blend || {};
+    return {
+      id: String(o.id || 'ABCD'[i]).slice(0, 8), name: String(o.name || L`Projecteur ${i + 1}`).slice(0, 40),
+      displayId: o.displayId ?? null,
+      src: { x: clampN(src.x, 0, 16384, 0), y: clampN(src.y, 0, 16384, 0), w: clampN(src.w, 16, 16384, comp.w), h: clampN(src.h, 16, 16384, comp.h) },
+      rot: [0, 90, 180, 270].includes(+o.rot) ? +o.rot : 0, flipH: !!o.flipH, flipV: !!o.flipV,
+      blend: { l: clampN(b.l, 0, 8192, 0), r: clampN(b.r, 0, 8192, 0), t: clampN(b.t, 0, 8192, 0), b: clampN(b.b, 0, 8192, 0) },
+      curve: clampN(o.curve, 0.5, 4, 2), gamma: clampN(o.gamma, 1, 3, 2.2), black: clampN(o.black, 0, 0.3, 0),
+      grid: { cols, rows, pts },
+      masks: (Array.isArray(o.masks) ? o.masks : []).slice(0, 16).filter(p => Array.isArray(p) && p.length >= 3)
+        .map(p => p.slice(0, 64).map(q => [clampN(q && q[0], -1, 2, 0), clampN(q && q[1], -1, 2, 0)]))
+    };
+  });
+  // Identifiants et écrans en double (fichier modifié à la main, ancien réglage) : un seul projecteur par écran
+  const ids = new Set(), disps = new Set();
+  for (const o of outs) {
+    if (ids.has(o.id)) o.id = 'ABCDEFGH'.split('').find(c => !ids.has(c) && !outs.some(x => x !== o && x.id === c));
+    ids.add(o.id);
+    if (o.displayId != null) { if (disps.has(String(o.displayId))) o.displayId = null; else disps.add(String(o.displayId)); }
+  }
+  if (!outs.length) outs.push(normMapping({ comp, outputs: [{ id: 'A' }] }).outputs[0]);
+  return { comp, outputs: outs };
+}
+
+// Emplacement de chaque projecteur dans la fenêtre de mapping. La fenêtre couvre tous les écrans choisis ;
+// sans écran choisi, elle s'ouvre en fenêtre d'aperçu et les sorties y sont posées côte à côte.
+// Écran de la régie : celui où se trouve la fenêtre de contrôle (sinon l'écran principal).
+// Il ne sert jamais de projecteur : la fenêtre du mapping (toujours au premier plan) le rendrait inutilisable.
+function controlDisplay() {
+  try { if (controlWin && !controlWin.isDestroyed()) return screen.getDisplayMatching(controlWin.getBounds()); } catch {}
+  return screen.getPrimaryDisplay();
+}
+function mappingLayout() {
+  const m = config.mapping, displays = screen.getAllDisplays(), ctl = controlDisplay();
+  const found = m.outputs.map(o => displays.find(d => o.displayId != null && d.id === Number(o.displayId)) || null);
+  const blocked = m.outputs.filter((o, i) => found[i] && found[i].id === ctl.id).map(o => o.name);
+  const chosen = found.map(d => (d && d.id !== ctl.id ? d : null));
+  const used = chosen.filter(Boolean);
+  const preview = (reason) => {
+    const wa = ctl.workArea;
+    const W = Math.min(1280, wa.width - 120), n = m.outputs.length;
+    const cell = W / n, H = Math.round(cell * 9 / 16 + 0);
+    const views = m.outputs.map((o, i) => ({ id: o.id, x: Math.round(i * cell), y: 0, w: Math.round(cell), h: H }));
+    return { span: false, bounds: { x: wa.x + 60, y: wa.y + 60, width: Math.round(W), height: Math.max(240, H) }, views, blocked, reason };
+  };
+  if (!used.length) return preview(blocked.length ? 'control' : null);
+  const x0 = Math.min(...used.map(d => d.bounds.x)), y0 = Math.min(...used.map(d => d.bounds.y));
+  const x1 = Math.max(...used.map(d => d.bounds.x + d.bounds.width)), y1 = Math.max(...used.map(d => d.bounds.y + d.bounds.height));
+  const hits = d => d.bounds.x < x1 && d.bounds.x + d.bounds.width > x0 && d.bounds.y < y1 && d.bounds.y + d.bounds.height > y0;
+  // La fenêtre couvre le rectangle englobant les projecteurs : si l'écran de la régie est dedans, aperçu en fenêtre à la place
+  if (hits(ctl)) return preview('covers');
+  const views = m.outputs.map((o, i) => {
+    const d = chosen[i];
+    return d ? { id: o.id, x: d.bounds.x - x0, y: d.bounds.y - y0, w: d.bounds.width, h: d.bounds.height } : null;
+  }).filter(Boolean);
+  return { span: true, bounds: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, views, blocked, reason: blocked.length ? 'control' : null,
+           covers: displays.filter(d => !used.includes(d) && hits(d)).map(d => d.id) };
+}
+function placeMapping() {
+  const o = outputs.get('map');
+  if (!o || o.win.isDestroyed()) return;
+  const lay = mappingLayout(), win = o.win;
+  setFull(win, false);
+  if (isMac) win.setSimpleFullScreen(false);
+  win.setBounds(lay.bounds);
+  win.setAlwaysOnTop(lay.span, 'screen-saver');
+  // Aperçu en fenêtre (aucun projecteur sur un écran) : on peut la déplacer en la faisant glisser
+  win.setMovable(!lay.span);
+  win.webContents.executeJavaScript(`document.documentElement.style.webkitAppRegion = '${lay.span ? 'no-drag' : 'drag'}'; 0`).catch(() => {});
+  send(win, 'cmd', { type: 'mapviews', views: lay.views });
+  send(win, 'cmd', { type: 'mapping', cfg: config.mapping });
+  send(controlWin, 'status', { type: 'map-layout', span: lay.span, covers: lay.covers || [], blocked: lay.blocked || [], reason: lay.reason || null });
+}
+// Secours : Ctrl+Maj+F12 (Cmd+Maj+F12 sur Mac) masque / réaffiche toutes les fenêtres de sortie
+// (mapping compris), par exemple si une sortie recouvre l'écran de la régie.
+let outputsHidden = false;
+function toggleMappingWindow() {
+  outputsHidden = !outputsHidden;
+  for (const [id, o] of outputs) {
+    if (o.win.isDestroyed()) continue;
+    if (outputsHidden) o.win.hide(); else { o.win.showInactive(); placeOutput(id); }
+  }
+  if (controlWin && !controlWin.isDestroyed()) { controlWin.show(); controlWin.focus(); }
+  send(controlWin, 'status', { type: 'map-hidden', hidden: outputsHidden });
+}
+ipcMain.on('mapping-live', (_e, m) => {
+  // Réglage en direct depuis l'éditeur : appliqué tout de suite, enregistré à la fin
+  config.mapping = normMapping(m);
+  const o = outputs.get('map');
+  if (o && !o.win.isDestroyed()) {
+    const lay = mappingLayout();
+    const b = o.win.getBounds();
+    if (b.x !== lay.bounds.x || b.y !== lay.bounds.y || b.width !== lay.bounds.width || b.height !== lay.bounds.height) placeMapping();
+    else { send(o.win, 'cmd', { type: 'mapviews', views: lay.views }); send(o.win, 'cmd', { type: 'mapping', cfg: config.mapping }); }
+  }
+});
+ipcMain.on('mapping-save', () => saveConfig());
+
+/* ---------- Mapping : vérification des écrans des projecteurs ---------- */
+// Tous les projecteurs doivent avoir la même fréquence (sinon saccades et décalages) et la même échelle d'affichage
+// (sinon la fenêtre qui les couvre est mal découpée). Sur Mac, une fenêtre ne peut couvrir plusieurs écrans
+// que si « Les écrans disposent d'espaces distincts » est désactivé.
+function mappingDisplays() {
+  const all = screen.getAllDisplays(), primary = screen.getPrimaryDisplay();
+  const seen = new Set(), list = [];
+  for (const o of config.mapping.outputs) {
+    const d = all.find(x => o.displayId != null && x.id === Number(o.displayId));
+    if (!d || seen.has(d.id)) continue;
+    seen.add(d.id);
+    list.push({ d, name: o.name, idx: all.indexOf(d) + 1, primary: d.id === primary.id });
+  }
+  return list;
+}
+function macSpansDisplays() {
+  try { return String(spawnSync('defaults', ['read', 'com.apple.spaces', 'spans-displays'], { timeout: 3000 }).stdout || '').trim() === '1'; } catch { return false; }
+}
+ipcMain.handle('mapping-check', () => {
+  const issues = [];
+  if (!mappingOn()) return { issues };
+  const used = mappingDisplays();
+  const lay = mappingLayout();
+  if (lay.blocked && lay.blocked.length) issues.push({ kind: 'control', names: lay.blocked });
+  if (lay.reason === 'covers') issues.push({ kind: 'covers' });
+  if (used.length >= 2) {
+    const hz = used.map(u => Math.round(u.d.displayFrequency || 0)).filter(Boolean);
+    if (new Set(hz).size > 1) issues.push({ kind: 'hz', fix: process.platform === 'win32', list: used.map(u => ({ name: u.name, screen: u.idx, hz: Math.round(u.d.displayFrequency || 0) })), target: Math.min(...hz) });
+    const sc = used.map(u => u.d.scaleFactor);
+    if (new Set(sc).size > 1 && process.platform === 'win32') issues.push({ kind: 'scale', fix: true, list: used.map(u => ({ name: u.name, screen: u.idx, scale: Math.round(u.d.scaleFactor * 100) })) });
+    if (isMac && !macSpansDisplays()) issues.push({ kind: 'spaces', fix: true });
+  }
+  return { issues };
+});
+ipcMain.handle('mapping-fix', async (_e, kind) => {
+  if (kind === 'scale') { if (process.platform === 'win32') shell.openExternal('ms-settings:display'); return { ok: true, opened: true }; }
+  if (kind === 'spaces' && isMac) {
+    const r = await dialog.showMessageBox(controlWin, {
+      type: 'question', buttons: [T('Modifier'), T('Annuler')], defaultId: 0, cancelId: 1, title: 'Point Vidéo',
+      message: T('Désactiver « Les écrans disposent d\'espaces distincts » ?'),
+      detail: T('Point Vidéo peut alors couvrir tous les projecteurs avec une seule fenêtre. macOS ne prend ce changement en compte qu\'après une fermeture de session (menu Pomme > Fermer la session).')
+    });
+    if (r.response !== 0) return { ok: false, cancelled: true };
+    const w = spawnSync('defaults', ['write', 'com.apple.spaces', 'spans-displays', '-bool', 'true'], { timeout: 5000 });
+    return { ok: w.status === 0, logout: true };
+  }
+  if (kind === 'hz' && process.platform === 'win32') {
+    const used = mappingDisplays();
+    const target = Math.min(...used.map(u => Math.round(u.d.displayFrequency || 0)).filter(Boolean));
+    const r = await dialog.showMessageBox(controlWin, {
+      type: 'question', buttons: [T('Modifier'), T('Annuler')], defaultId: 0, cancelId: 1, title: 'Point Vidéo',
+      message: L`Mettre tous les écrans des projecteurs à ${target} Hz ?`,
+      detail: T('Windows change la fréquence des écrans concernés. Si l\'image disparaît, le réglage précédent revient tout seul au bout de 12 secondes.')
+    });
+    if (r.response !== 0) return { ok: false, cancelled: true };
+    const modes = await listDisplayModes();
+    const changed = [], failed = [];
+    for (const u of used) {
+      const m = modes.displays && modes.displays[u.d.id];
+      if (!m || m.current.hz === target) continue;
+      if (!m.modes.some(x => x.w === m.current.w && x.h === m.current.h && x.hz === target)) { failed.push(u.name); continue; }
+      const res = await runPS(psSet(m.device, m.current.w, m.current.h, target));
+      if (parseInt(res.out, 10) === 0) changed.push({ device: m.device, prev: m.current, name: u.name }); else failed.push(u.name);
+    }
+    setTimeout(placeMapping, 800);
+    return { ok: !failed.length, changed, failed, target };
+  }
+  return { ok: false };
+});
 
 function loadConfig() {
   try {
@@ -109,7 +320,8 @@ function sanitizeConfig() {
     const m = o && /^(Sortie|Output) (\d)$/.exec(o.name || '');
     if (m) o.name = L`Sortie ${m[2]}`;
   });
-  config.mode = config.mode === 'split' ? 'split' : 'mirror';
+  config.mode = ['split', 'mapping'].includes(config.mode) ? config.mode : 'mirror';
+  config.mapping = normMapping(config.mapping);
   config.monitorFps = [5, 10, 15, 25, 30].includes(+config.monitorFps) ? +config.monitorFps : 15;
   const seen = new Set();
   config.outputs = config.outputs.slice(0, 4).filter(o => o && /^o[1-4]$/.test(o.id) && !seen.has(o.id) && seen.add(o.id))
@@ -164,6 +376,8 @@ function stageDisplayId() {
 }
 
 function isFull(cfg, display) {
+  // Jamais de plein écran sur l'écran de la régie quand il y a d'autres écrans : la sortie la recouvrirait
+  if (screen.getAllDisplays().length > 1 && display.id === controlDisplay().id) return false;
   if (cfg.fullscreen !== null && cfg.fullscreen !== undefined) return !!cfg.fullscreen;
   return display.id !== screen.getPrimaryDisplay().id;
 }
@@ -175,6 +389,7 @@ function setFull(win, on) {
   else win.setFullScreen(on);
 }
 function placeOutput(id) {
+  if (id === 'map') { placeMapping(); return; }
   const o = outputs.get(id);
   if (!o || o.win.isDestroyed()) return;
   const index = config.outputs.findIndex(c => c.id === id);
@@ -206,6 +421,8 @@ function createOutput(cfg) {
   const win = new BrowserWindow({
     width: 960, height: 540, show: false, backgroundColor: '#000000', title: L`${cfg.name} – Point Vidéo`, icon: iconPath,
     autoHideMenuBar: true, skipTaskbar: true,
+    // Mapping : une fenêtre sans bord qui couvre tous les projecteurs
+    ...(cfg.map ? { frame: false, resizable: false, movable: false, enableLargerThanScreen: true, hasShadow: false, roundedCorners: false } : {}),
     webPreferences: {
       preload: preloadPath, nodeIntegration: true, contextIsolation: false, sandbox: false, webSecurity: false,
       backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required'
@@ -214,7 +431,8 @@ function createOutput(cfg) {
   win.setMenu(null);
   harden(win);
   win.on('focus', () => setTimeout(giveFocusBack, 50));
-  win.loadFile(path.join(__dirname, 'output.html'), { query: { id: cfg.id, name: cfg.name, ff: ffmpegPath || '', lang: I18N.getLang() } });
+  win.loadFile(path.join(__dirname, 'output.html'), { query: { id: cfg.id, name: cfg.name, ff: ffmpegPath || '', lang: I18N.getLang(), ...(cfg.map ? { map: '1' } : {}) } });
+  if (cfg.map) win.webContents.on('did-finish-load', () => placeMapping());
   // Relance automatique si la sortie plante ou ne répond plus : la régie reprend la lecture au bon endroit
   win.webContents.on('render-process-gone', (_e, d) => { if (!quitting) recoverOutput(cfg.id, d.reason); });
   win.webContents.on('unresponsive', () => {
@@ -233,6 +451,9 @@ function createOutput(cfg) {
   if (cfg.ndi) setTimeout(() => applyNdi(cfg.id), 1500);
 }
 
+ipcMain.on('output-gpu-lost', e => {
+  for (const [id, o] of outputs) if (!o.win.isDestroyed() && o.win.webContents === e.sender) { recoverOutput(id, 'gpu'); break; }
+});
 function recoverOutput(id, reason) {
   const o = outputs.get(id);
   if (!o) return;
@@ -260,9 +481,9 @@ function applyOutputs() {
 }
 
 function displayList() {
-  const primary = screen.getPrimaryDisplay();
+  const primary = screen.getPrimaryDisplay(), ctl = controlDisplay();
   return screen.getAllDisplays().map((d, i) => ({
-    id: d.id, primary: d.id === primary.id,
+    id: d.id, primary: d.id === primary.id, control: d.id === ctl.id, w: Math.round(d.size.width * d.scaleFactor), h: Math.round(d.size.height * d.scaleFactor),
     label: L`Écran ${i + 1} — ${Math.round(d.size.width * d.scaleFactor)}×${Math.round(d.size.height * d.scaleFactor)}${d.id === primary.id ? T(' (principal)') : ''}`
   }));
 }
@@ -289,6 +510,18 @@ function createControl() {
     controlWin._hang = setTimeout(() => { if (!quitting && controlWin && !controlWin.isDestroyed()) controlWin.webContents.forcefullyCrashRenderer(); }, 8000);
   });
   controlWin.webContents.on('responsive', () => clearTimeout(controlWin._hang));
+  // La régie change d'écran : le mapping se replace pour ne jamais la recouvrir
+  let ctlDispId = null, movedT = null;
+  controlWin.on('moved', () => {
+    clearTimeout(movedT);
+    movedT = setTimeout(() => {
+      const id = controlDisplay().id;
+      if (id === ctlDispId) return;
+      ctlDispId = id;
+      for (const oid of outputs.keys()) placeOutput(oid);
+      send(controlWin, 'status', { type: 'displays-changed' });
+    }, 400);
+  });
   controlWin.on('close', e => {
     if (dirty) {
       const r = dialog.showMessageBoxSync(controlWin, {
@@ -321,10 +554,10 @@ ipcMain.on('set-dirty', (_e, v) => { dirty = !!v; });
 
 function resolvedDisplays() {
   const r = {};
-  effOutputs().forEach((o, i) => { r[o.id] = displayFor(o, i).id; });
+  effOutputs().forEach((o, i) => { if (!o.map) r[o.id] = displayFor(o, i).id; });
   return r;
 }
-ipcMain.handle('get-config', () => ({ config, displays: displayList(), resolved: resolvedDisplays(), ffmpeg: !!ffmpegPath, platform: process.platform }));
+ipcMain.handle('get-config', () => ({ config, displays: displayList(), resolved: resolvedDisplays(), ffmpeg: !!ffmpegPath, platform: process.platform, beta: BETA, version: app.getVersion() }));
 ipcMain.on('to-stage', (_e, msg) => send(stageWin, 'cmd', msg));
 ipcMain.handle('set-config', (_e, c) => {
   config = { ...config, ...c };
@@ -332,7 +565,8 @@ ipcMain.handle('set-config', (_e, c) => {
   // Le retour plateau ne peut pas partager l'écran d'une sortie vidéo
   let warning = null;
   const sd = stageDisplayId();
-  if (sd != null && effOutputs().some(o => o.displayId != null && Number(o.displayId) === sd)) {
+  const mapUses = mappingOn() && config.mapping.outputs.some(o => o.displayId != null && Number(o.displayId) === sd);
+  if (sd != null && (mapUses || effOutputs().some(o => o.displayId != null && Number(o.displayId) === sd))) {
     config.stage = { ...config.stage, displayId: null };
     warning = T('Cet écran est déjà utilisé par une sortie vidéo : le retour plateau repasse en fenêtre sur l\'écran de la régie.');
   }
@@ -751,12 +985,36 @@ ipcMain.handle('restore-display-modes', () => { restoreDisplayModesSync(); retur
 /* ====================================================================== */
 let httpServer = null, httpState = { port: 0, error: null }, failedKeys = [];
 const remote = (action, arg) => send(controlWin, 'status', { type: 'remote', action, arg });
+// Commandes de télécommande par adresse (HTTP) : /go /pause /stop /cut /next /prev /cue/N /select/N /seek/+5 /seek/-5
+// /seek/pct/50 /volume/80 /volume/up /volume/down /live/on|off|toggle /test/toggle /bg/toggle
+function parseRemote(url) {
+  const dec = x => { try { return decodeURIComponent(x); } catch { return ''; } };   // %E9 seul, etc. : adresse invalide
+  const p = url.split('/').filter(Boolean).map(dec);
+  const n = v => (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+  switch (p[0]) {
+    case 'go': case 'pause': case 'stop': case 'cut': case 'next': case 'prev': case 'black':
+      return p.length === 1 ? { action: p[0] === 'black' ? 'stop' : p[0] } : null;
+    case 'cue': case 'select': return n(p[1]) !== null ? { action: p[0], arg: n(p[1]) } : null;
+    case 'seek':
+      if (p[1] === 'pct' && n(p[2]) !== null) return { action: 'seekpct', arg: n(p[2]) };
+      return n(p[1]) !== null ? { action: 'seek', arg: n(p[1]) } : null;
+    case 'volume':
+      if (p[1] === 'up' || p[1] === 'down') return { action: 'volume', arg: p[1] === 'up' ? '+5' : '-5' };
+      return n(p[1]) !== null ? { action: 'volume', arg: n(p[1]) } : null;
+    case 'live': case 'test': case 'bg':
+      return ['on', 'off', 'toggle'].includes(p[1] || 'toggle') ? { action: p[0], arg: p[1] || 'toggle' } : null;
+  }
+  return null;
+}
+let remoteStateCache = {};
+ipcMain.on('remote-state', (_e, s) => { if (s && typeof s === 'object') remoteStateCache = s; });
 
 function applyRemote() {
   globalShortcut.unregisterAll();
   failedKeys = [];
   const r = simple() ? { keys: {}, http: false, port: config.remote.port } : config.remote;
   applyOsc();
+  try { globalShortcut.register('CommandOrControl+Shift+F12', toggleMappingWindow); } catch {}
   for (const [action, acc] of Object.entries(r.keys)) {
     try { if (!globalShortcut.register(acc, () => remote(action))) failedKeys.push(acc); }
     catch { failedKeys.push(acc); }
@@ -765,12 +1023,15 @@ function applyRemote() {
   if (r.http && !httpServer) {
     httpState = { port: r.port, error: null };
     httpServer = http.createServer((req, res) => {
-      const m = /^\/(go|pause|stop|next|prev|cut|cue\/(\d+))\/?(\?.*)?$/.exec(req.url || '');
       res.setHeader('Access-Control-Allow-Origin', '*');
-      if (!m) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(T('Commandes : /go /pause /stop /next /prev /cut /cue/N')); return; }
-      if (m[2]) remote('cue', Number(m[2])); else remote(m[1]);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, action: m[2] ? 'cue' : m[1] }));
+      const url = String(req.url || '').split('?')[0].replace(/\/+$/, '');
+      const json = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+      // État en direct (Companion, Stream Deck, N4 Pro…) : cue à l'antenne, cue suivant, temps, volume, liste des cues
+      if (url === '/state') { json(200, { ...remoteStateCache, app: 'point-video', version: app.getVersion() }); return; }
+      const r = parseRemote(url);
+      if (!r) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end(T('Commandes : /go /pause /stop /next /prev /cut /cue/N')); return; }
+      remote(r.action, r.arg);
+      json(200, { ok: true, action: r.action, arg: r.arg ?? null });
     });
     httpServer.on('error', e => { httpState.error = e.code === 'EADDRINUSE' ? L`le port ${r.port} est déjà utilisé` : e.message; httpServer = null; });
     httpServer.listen(r.port, '0.0.0.0');
@@ -815,6 +1076,14 @@ function parseOsc(buf) {
   return [{ addr, args }];
 }
 function onOsc(msg) {
+  // Commandes à valeur : /pv/select 3, /pv/seek 5 (ou -5), /pv/seekpct 50, /pv/volume 80
+  const x = /^\/(?:pv\/)?(select|seek|seekpct|volume|live|test|bg)$/i.exec(msg.addr);
+  if (x) {
+    const a = x[1].toLowerCase(), v = msg.args.length ? Number(msg.args[0]) : NaN;
+    if (['live', 'test', 'bg'].includes(a)) { remote(a, msg.args.length ? (v ? 'on' : 'off') : 'toggle'); return; }
+    if (Number.isFinite(v)) remote(a, v);
+    return;
+  }
   const m = /^\/(?:pv\/)?(go|pause|stop|next|prev|cut|cue)(?:\/(\d+))?$/i.exec(msg.addr);
   if (!m) return;
   const a = m[1].toLowerCase();
@@ -1144,10 +1413,13 @@ function askLanguage() {
 // Changement de langue depuis les paramètres : relance de l'appli (le show est repris automatiquement)
 ipcMain.handle('relaunch', () => { quitting = true; restoreDisplayModesSync(); app.relaunch({ args: process.argv.slice(1).filter(x => !/\.(pv|rp)show$/i.test(x)) }); app.exit(0); });
 
+pvMark('avant whenReady');
 app.whenReady().then(async () => {
+  pvMark('ready');
   session.defaultSession.setPermissionCheckHandler(() => true);
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(true));
   powerSaveBlocker.start('prevent-display-sleep');
+  pvMark('avant loadConfig();');
   loadConfig();
   if ((config.askLang || !config.lang) && !process.env.PV_LANG) {
     const r = await askLanguage();
@@ -1155,12 +1427,19 @@ app.whenReady().then(async () => {
     sanitizeConfig(); saveConfig();
   } else if (process.env.PV_LANG) { config.lang = process.env.PV_LANG; sanitizeConfig(); }
   started = true;
+  pvMark('avant macMenu();');
   macMenu();
+  pvMark('avant createControl();');
   createControl();
+  pvMark('avant applyOutputs();');
   applyOutputs();
+  pvMark('avant applyRemote();');
   applyRemote();
+  pvMark('avant applyStage();');
   applyStage();
+  pvMark('avant atemConnect();');
   atemConnect();
+  pvMark('avant applyPeer();');
   applyPeer();
 
   const onDisplays = () => { for (const id of outputs.keys()) placeOutput(id); placeStage(); send(controlWin, 'status', { type: 'displays-changed' }); };
@@ -1168,6 +1447,7 @@ app.whenReady().then(async () => {
   const dLabel = d => `${Math.round(d.size.width * d.scaleFactor)}×${Math.round(d.size.height * d.scaleFactor)}`;
   screen.on('display-removed', (_e, d) => {
     const outs = effOutputs().filter(o => lastMap[o.id] === d.id).map(o => o.name);
+    if (mappingOn()) config.mapping.outputs.filter(o => Number(o.displayId) === d.id).forEach(o => outs.push(o.name));
     const stage = lastStage === d.id;
     onDisplays();
     send(controlWin, 'status', { type: 'display-alert', kind: 'removed', label: dLabel(d), outputs: outs, stage });

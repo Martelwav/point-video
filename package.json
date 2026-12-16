@@ -1,7 +1,7 @@
 {
   "name": "point-video",
   "productName": "Point Vidéo",
-  "version": "2.9.3",
+  "version": "3.0.0",
   "license": "GPL-3.0-or-later",
   "description": "Point Vidéo : lecteur vidéo de régie pour conférences et concerts.",
   "main": "main.js",
@@ -28,7 +28,10 @@
       "stage.js",
       "i18n.js",
       "lang.html",
-      "assets/**"
+      "assets/**",
+      "mapping.js",
+      "mapmath.js",
+      "mapedit.js"
     ],
     "fileAssociations": [
       {
@@ -59,7 +62,8 @@
         "NSLocalNetworkUsageDescription": "Point Vidéo communique avec le mélangeur ATEM, les télécommandes (OSC, HTTP) et le PC de secours. / Point Vidéo talks to the ATEM switcher, remote controls (OSC, HTTP) and the backup PC.",
         "NSMicrophoneUsageDescription": "Point Vidéo n’enregistre pas le son. / Point Vidéo does not record audio.",
         "NSCameraUsageDescription": "Point Vidéo n’utilise pas la caméra. / Point Vidéo does not use the camera.",
-        "NSHumanReadableCopyright": "made by French AV"
+        "NSHumanReadableCopyright": "made by French AV",
+        "CFBundleDisplayName": "Point Vidéo"
       }
     },
     "npmRebuild": false

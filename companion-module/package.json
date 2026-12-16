@@ -1,0 +1,13 @@
+{
+  "name": "frenchav-pointvideo",
+  "version": "1.0.0",
+  "description": "Companion : piloter Point Vidéo (French AV) — GO, cues, temps restant, défilement, volume. Prévu pour Stream Deck et Mirabox N4 Pro.",
+  "main": "main.js",
+  "type": "commonjs",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/Martelwav/point-video.git" },
+  "scripts": { "package": "companion-module-build" },
+  "dependencies": { "@companion-module/base": "~1.12.0" },
+  "devDependencies": { "@companion-module/tools": "^2.1.0" },
+  "engines": { "node": "^18.12 || ^22" }
+}

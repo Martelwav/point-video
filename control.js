@@ -102,9 +102,12 @@ const baseName = p => fileName(p).replace(/\.[^.]+$/, '');
 const typeOf = p => Object.keys(EXT).find(t => EXT[t].includes(extOf(p))) || null;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = (v, def = 0) => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) && n >= 0 ? n : def; };
+const isMapping = () => !isSimple() && S.config.mode === 'mapping';
 const isSplit = () => !isSimple() && S.config.mode === 'split' && S.config.outputs.length > 1;
-const outIds = () => (isSimple() ? S.config.outputs.slice(0, 1) : S.config.outputs).map(o => o.id);
-const outName = id => (S.config.outputs.find(o => o.id === id) || {}).name || id;
+// Sorties réellement ouvertes : en mapping, une seule fenêtre « Mapping » couvre tous les projecteurs
+const liveOuts = () => (isSimple() ? S.config.outputs.slice(0, 1) : isMapping() ? [{ id: 'map', name: T('Mapping') }] : S.config.outputs);
+const outIds = () => liveOuts().map(o => o.id);
+const outName = id => (liveOuts().find(o => o.id === id) || S.config.outputs.find(o => o.id === id) || {}).name || id;
 const shortOut = id => 'S' + id.slice(1);
 
 function fmt(t) {
@@ -1113,7 +1116,7 @@ $('stageMsg').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctr
 /*  Master : retour des sorties                                            */
 /* ====================================================================== */
 function stripOutputs() {
-  const outs = S.config.outputs;
+  const outs = liveOuts();
   if (isSplit()) return outs;
   return S.monitoring ? [outs[0]] : [];
 }
@@ -1149,7 +1152,7 @@ function buildStrip() {
   const outs = stripOutputs();
   strip.hidden = !outs.length;
   strip.innerHTML = outs.map(o => {
-    const label = isSplit() ? o.name : T('Programme') + (S.config.outputs.length > 1 ? L`, ${S.config.outputs.length} sorties en miroir` : '');
+    const label = isMapping() ? T('Mapping') : isSplit() ? o.name : T('Programme') + (S.config.outputs.length > 1 ? L`, ${S.config.outputs.length} sorties en miroir` : '');
     return `<div class="tile ${S.monitoring ? '' : 'small'}" data-out="${o.id}">
       <div class="tvid"><video muted playsinline></video><div class="toff">${T("Connexion au retour…")}</div></div>
       <div class="tinfo"><b>${esc(label)}</b><span class="tcue">${T("Noir")}</span><span class="trem">--:--</span></div>
@@ -1245,6 +1248,15 @@ api.onStatus(m => {
     case 'peer-error': showAlert('bad', T('PC de secours'), m.error, 12000); break;
     case 'atem': S.atem = m; updateAtemUi(); break;
     case 'displays-changed': refreshConfig(); break;
+    case 'map-layout':
+      if (m.reason && m.reason !== S.mapReason) {
+        showAlert('bad', T('Mapping : écran de la régie protégé'), m.reason === 'covers'
+          ? T('Les projecteurs choisis entourent l\'écran de la régie : la fenêtre du mapping le recouvrirait. Elle s\'affiche en aperçu à la place. Choisir des écrans voisins (ou déplacer les écrans dans les paramètres d\'affichage).')
+          : L`L'écran de la régie ne peut pas servir de projecteur : ${m.blocked.join(', ')} n'est pas affiché. Choisir un autre écran dans les réglages du mapping.`, 15000);
+      }
+      S.mapReason = m.reason;
+      break;
+    case 'map-hidden': toast(m.hidden ? T('Sorties masquées (Ctrl+Maj+F12 pour les réafficher)') : T('Sorties réaffichées')); break;
   }
 });
 
@@ -1287,9 +1299,12 @@ async function refreshConfig(r) {
   S.displays = r.displays || S.displays;
   if (r.ffmpeg !== undefined) S.ffmpeg = r.ffmpeg;
   if (r.platform) S.platform = r.platform;
+  if (r.beta) { document.body.classList.add('beta'); const b = document.querySelector('.brand-txt b'); if (b && !b.querySelector('.betaTag')) b.insertAdjacentHTML('beforeend', ` <span class="betaTag" title="${esc(r.version || '')}">${T('bêta')}</span>`); }
   if (r.resolved) S.resolvedDisplays = r.resolved;
   Object.keys(S.outs).forEach(id => { if (!outIds().includes(id)) delete S.outs[id]; });
   document.body.classList.toggle('split', isSplit());
+  document.body.classList.toggle('mapping', isMapping());
+  if (window.mapEditorRefresh) window.mapEditorRefresh();
   document.body.classList.toggle('simple', isSimple());
   $('modeSimple').classList.toggle('on', isSimple());
   $('modeAdv').classList.toggle('on', !isSimple());
@@ -1388,10 +1403,13 @@ function renderSettings() {
     hint.textContent = n > 1
       ? L`Chaque sortie décode la vidéo séparément : la charge est multipliée par ${n}. Pour afficher la même image sur plusieurs écrans sans coût, la duplication d'écran de Windows (Win+P) ou un splitter HDMI reste le plus léger.`
       : T('Ajouter une deuxième sortie pour diffuser sur plusieurs écrans.');
+  } else if (S.config.mode === 'mapping') {
+    const m = S.config.mapping || { outputs: [] };
+    hint.textContent = L`Composition ${m.comp.w} × ${m.comp.h} px sur ${m.outputs.length} projecteur(s). La vidéo n'est décodée qu'une fois : tous les projecteurs restent parfaitement synchronisés. Les écrans des projecteurs se choisissent dans les réglages du mapping.`;
   } else {
     hint.textContent = T(`Chaque média joué en même temps a son propre décodage. Un PC récent lit sans problème 3 à 4 vidéos H.264 1080p simultanées (décodage par la carte graphique). Les fichiers lus en direct par ffmpeg (ProRes…) sont bien plus gourmands : compte environ 1 à 2 cœurs de processeur par flux ProRes 1080p.`);
   }
-  hint.className = 'hint' + (n > 1 ? ' warn' : '');
+  hint.className = 'hint' + (n > 1 && S.config.mode !== 'mapping' ? ' warn' : '');
   const stageId = S.config.stage && S.config.stage.enabled && S.config.stage.displayId != null ? String(S.config.stage.displayId) : null;
   const dispOpts = sel => [`<option value="">${T("Auto")}</option>`, ...S.displays.map(d => {
     const taken = stageId === String(d.id) && String(sel) !== String(d.id);
@@ -1597,7 +1615,7 @@ $('btnBg').onclick = async () => {
 function sendBackgrounds(only) {
   for (const id of outIds()) {
     if (only && only !== id) continue;
-    const p = S.backgrounds[id];
+    const p = S.backgrounds[id] || (id === 'map' ? S.backgrounds.o1 : null);
     api.toOutput([id], { type: 'background', url: p ? api.fileUrl(p) : null, on: S.bgOn });
   }
 }
@@ -1610,8 +1628,8 @@ function bgCell(id) {
 /* ====================================================================== */
 /*  Mode live (cadenas)                                                    */
 /* ====================================================================== */
-function setLocked(v) {
-  if (!v && S.locked && !confirm(T('Quitter le mode live et déverrouiller l\'édition ?'))) return;
+function setLocked(v, noAsk) {
+  if (!v && S.locked && !noAsk && !confirm(T('Quitter le mode live et déverrouiller l\'édition ?'))) return;
   S.locked = !!v;
   document.body.classList.toggle('locked', S.locked);
   // Pas de mire à l'antenne en mode live
@@ -1619,7 +1637,14 @@ function setLocked(v) {
   $('lockTxt').textContent = S.locked ? T('Live') : T('Édition');
   $('btnLock').title = S.locked ? T('Mode live actif : cliquer pour déverrouiller (Ctrl+L)') : T('Passer en mode live : verrouille l\'édition (Ctrl+L)');
   $('cueBody').querySelectorAll('tr').forEach(tr => { tr.draggable = !S.locked; });
-  if (S.locked) $('settings').hidden = true;
+  // Passage en live : on ferme toutes les fenêtres de réglage (les réglages en cours sont gardés)
+  if (S.locked) {
+    $('settings').hidden = true;
+    if (!$('mapModal').hidden && window.mapClose) window.mapClose();
+    if (!$('warpModal').hidden) $('warpOk').click();
+    if (!$('fxModal').hidden) $('btnFxClose').click();
+    if (!$('atemModal').hidden) $('btnAtemClose').click();
+  }
 }
 $('btnLock').onclick = () => setLocked(!S.locked);
 
@@ -1640,8 +1665,53 @@ function remoteAction(action, arg) {
     case 'stop': toBlack(false); break;
     case 'cut': toBlack(true); break;
     case 'cue': { const c = playable()[(arg | 0) - 1]; if (c) goCue(c, false); break; }
+    case 'select': { const c = playable()[(arg | 0) - 1]; if (c) select(c.id); break; }
+    case 'seek': case 'seekpct': {
+      // Avancer / reculer dans le cue à l'antenne (comme la barre de progression : hors mode live)
+      const m = S.outs[focusOutId()];
+      if (S.locked || !m || !m.cueId || !(m.duration > 0)) break;
+      const t = action === 'seek' ? m.time + Number(arg) : Number(arg) / 100 * m.duration;
+      if (!Number.isFinite(t)) break;
+      const tt = Math.max(0, Math.min(m.duration - 0.05, t));
+      api.toOutput(null, { type: 'seek', cueId: m.cueId, t: tt });
+      peerTell({ type: 'seek', cueId: m.cueId, t: tt });
+      break;
+    }
+    case 'volume': {
+      const v = typeof arg === 'string' && /^[+-]/.test(arg) ? S.master + Number(arg) : Number(arg);
+      if (!Number.isFinite(v)) break;
+      const val = Math.max(0, Math.min(100, Math.round(v)));
+      $('rngMaster').value = val; $('rngMaster').dispatchEvent(new Event('input'));
+      break;
+    }
+    // Depuis une télécommande : pas de fenêtre de confirmation (elle bloquerait la régie jusqu'à un clic)
+    case 'live': { const on = arg === 'toggle' ? !S.locked : arg === 'on'; if (on !== S.locked) { setLocked(on, true); toast(on ? T('Mode live activé (télécommande)') : T('Mode live désactivé (télécommande)')); } break; }
+    case 'test': if (editable() && (arg === 'toggle' || (arg === 'on') !== S.test)) $('btnTest').click(); break;
+    case 'bg': if (editable() && (arg === 'toggle' || (arg === 'on') !== S.bgOn)) $('btnBg').click(); break;
   }
 }
+
+/* ---------- État envoyé aux télécommandes (Companion, N4 Pro…) ---------- */
+setInterval(() => {
+  const r = S.config && S.config.remote;
+  if (!r || !r.http) return;
+  const m = S.outs[focusOutId()], info = statusInfo(m), c = m && m.cueId ? cueById(m.cueId) : null;
+  const sel = selCue(), list = playable();
+  const nx = armedCue();
+  S.remoteSig = (S.remoteSig || 0) + 1;
+  api.remoteState({
+    seq: S.remoteSig,
+    program: c ? {
+      num: cueNum(c), name: c.name, color: c.color || '', state: m.ended ? 'held' : m.paused ? 'paused' : 'playing',
+      time: m.time, duration: m.duration > 0 ? m.duration : 0, remaining: info && info.hasDur ? info.rem : null,
+      progress: info ? info.pct : 0, loop: m.passes === -1
+    } : null,
+    next: nx ? { num: cueNum(nx), name: nx.name, color: nx.color || '' } : null,
+    selected: sel && isPlayable(sel) ? { num: cueNum(sel), name: sel.name } : null,
+    cues: list.slice(0, 64).map(x => ({ num: cueNum(x), name: x.name, color: x.color || '', playing: playingIds().has(x.id) })),
+    volume: S.master, live: !!S.locked, test: !!S.test, bg: !!S.bgOn, show: S.showPath ? fileName(S.showPath) : ''
+  });
+}, 150);
 function renderRemote() {
   const r = S.config.remote || {};
   const keys = r.keys || {};
@@ -1654,7 +1724,7 @@ function renderRemote() {
   if (r.http) {
     const base = `http://${st.ip || 'adresse-du-pc'}:${r.port || 7333}`;
     info = st.httpError ? L`Serveur indisponible : ${esc(st.httpError)}` :
-      `${T("Adresses à appeler (requête GET) :")} <code>${base}/go</code> <code>/pause</code> <code>/stop</code> <code>/next</code> <code>/prev</code> <code>/cut</code> <code>/cue/3</code> ${T("(lance le cue 3). Sur le Stream Deck : action « Site web » avec l'option « Requête GET en arrière-plan ».")}`;
+      `${T("Adresses à appeler (requête GET) :")} <code>${base}/go</code> <code>/pause</code> <code>/stop</code> <code>/next</code> <code>/prev</code> <code>/cut</code> <code>/cue/3</code> ${T("(lance le cue 3). Sur le Stream Deck : action « Site web » avec l'option « Requête GET en arrière-plan ».")}<br>${T("Aussi :")} <code>/select/3</code> <code>/seek/10</code> <code>/seek/-10</code> <code>/seek/pct/50</code> <code>/volume/80</code> <code>/volume/up</code> <code>/live/toggle</code> <code>/test/toggle</code> <code>/bg/toggle</code> <code>/state</code> ${T("(état en direct, utilisé par le module Companion pour le Mirabox N4 Pro). Avancer dans un cue ne fonctionne pas en mode live.")}`;
   }
   if (st.failed && st.failed.length) info += `<br><span class="warn">${T("Touches déjà prises par un autre logiciel :")} ${st.failed.map(esc).join(', ')}</span>`;
   $('httpInfo').innerHTML = info;
@@ -2052,7 +2122,8 @@ async function setUiMode(mode) {
     if (r.http || Object.keys(r.keys || {}).length || (S.config.osc || {}).enabled || (S.config.midi || {}).enabled) lost.push(T('la télécommande, l\'OSC et le MIDI sont coupés'));
     if (S.cues.some(c => fxActive(c) || (c.crop && (c.crop.l || c.crop.r || c.crop.t || c.crop.b)))) lost.push(T('l\'audio avancé et le cadrage des cues restent appliqués, mais ne sont plus modifiables'));
     if (lost.length && !confirm(T('Passer en mode simple ?\n\n') + lost.map(x => '- ' + x).join('\n') + T('\n\nRien n\'est supprimé : tout revient en repassant en mode avancé.'))) return;
-    $('fxModal').hidden = true; $('atemModal').hidden = true;
+    if (!$('fxModal').hidden) $('btnFxClose').click();
+    if (!$('atemModal').hidden) $('btnAtemClose').click();
   }
   await saveConfig({ uiMode: mode });
   sendRoute(null);
@@ -2567,13 +2638,16 @@ document.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
 
   if (cmdKey(e) && k === 's') { e.preventDefault(); saveShow(e.shiftKey); return; }
+  // Fenêtre de réglage ouverte : pas d'ouverture de show, de nouveau show ni d'annulation « en aveugle » derrière elle
+  const modalOpen = ['mapModal', 'warpModal', 'settings', 'fxModal', 'atemModal', 'checkModal'].some(id => !$(id).hidden);
+  if (modalOpen && cmdKey(e) && ['o', 'n', 'z', 'y'].includes(k)) { e.preventDefault(); return; }
   if (cmdKey(e) && k === 'o') { e.preventDefault(); openShow(); return; }
   if (cmdKey(e) && k === 'n') { e.preventDefault(); newShow(); return; }
   if (cmdKey(e) && k === 'l') { e.preventDefault(); setLocked(!S.locked); return; }
   if (cmdKey(e) && !typing && (k === 'z' || k === 'y')) { e.preventDefault(); if (k === 'y' || e.shiftKey) redo(); else undo(); return; }
   if (keyCapture) return;
-  const modal = ['warpModal', 'settings', 'fxModal', 'atemModal', 'checkModal'].find(id => !$(id).hidden);
-  if (modal) { if (e.key === 'Escape' && !typing) { if (modal === 'warpModal') $('warpCancel').click(); else $(modal).hidden = true; } return; }
+  const modal = ['mapModal', 'warpModal', 'settings', 'fxModal', 'atemModal', 'checkModal'].find(id => !$(id).hidden);
+  if (modal) { if (e.key === 'Escape' && !typing) { if (modal === 'warpModal') $('warpCancel').click(); else if (modal === 'mapModal') mapClose(); else $(modal).hidden = true; } return; }
 
   if (typing) {
     if (e.key === 'Enter' || e.key === 'Escape') t.blur();

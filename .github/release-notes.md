@@ -9,19 +9,26 @@ Lecteur vidéo de régie pour conférences et concerts, en français et en angla
 | `Point-Video-__VERSION__-Windows.zip` | Windows 10 / 11, 64 bits — installateur / installer |
 | `Point-Video-__VERSION__-Mac-Apple-Silicon.zip` | Mac M1, M2, M3, M4… — macOS 12+ |
 | `Point-Video-__VERSION__-Mac-Intel.zip` | Mac Intel — macOS 12+ |
+| `frenchav-pointvideo-1.0.0.tgz` | Module Companion (Mirabox N4 Pro, Stream Deck…) — aussi dans le dossier « Companion » des zips |
 
-Chaque zip contient aussi le mode d'emploi (FR et EN) et les icônes Stream Deck. / Each zip also includes the guide (FR and EN) and Stream Deck icons.
+Chaque zip contient aussi le mode d'emploi (FR et EN), les icônes Stream Deck et le module Companion. / Each zip also includes the guide (FR and EN), Stream Deck icons and the Companion module.
 
 ### Installation
 
 **Windows** : dézipper, lancer « Installer Point Video __VERSION__.exe ». Le logiciel n'étant pas signé, Windows peut afficher « Windows a protégé votre ordinateur » : « Informations complémentaires », puis « Exécuter quand même ».
 *Unzip and run the installer. If Windows shows “Windows protected your PC”, click “More info”, then “Run anyway”.*
 
-**Mac** : dézipper, glisser Point Vidéo dans Applications. Au premier lancement : Réglages Système > Confidentialité et sécurité > « Ouvrir quand même ».
+**Mac** : dézipper, glisser Point Vidéo dans Applications (l'appli s'appelle maintenant « Point Video.app » : mettre l'ancienne « Point Vidéo » à la corbeille, les réglages sont conservés). Au premier lancement : Réglages Système > Confidentialité et sécurité > « Ouvrir quand même ».
 *Unzip and drag Point Vidéo into Applications. On first launch: System Settings > Privacy & Security > “Open Anyway”.*
 
 ### Nouveautés / What's new
 
-- Logo French AV dans les crédits (bas de la fenêtre de régie et paramètres). / French AV logo in the credits.
+- **Mapping vidéo** (mode avancé, encore marqué « bêta ») : jusqu'à 4 projecteurs, assistant (en ligne, en colonne, 2 × 2), zones, fondus de recouvrement avec courbe, gamma et niveau du noir, déformation par grille (trapèze jusqu'à 9 × 9), masques, mire et repères. Une seule fenêtre couvre tous les projecteurs : image parfaitement synchronisée. Vérification des écrans (même fréquence, échelle 100 %, espaces distincts sur Mac) avec correction proposée.
+- **Mirabox N4 Pro / Companion** : module Companion « Point Vidéo » (molettes : choisir le cue avec le nom du suivant, défiler dans le cue avec temps restant et barre, aller à un endroit du cue, volume ; touches GO, pause, noir, cues avec leur nom et leur état).
+- Nouvelles commandes HTTP / OSC : `/select/N`, `/seek/±s`, `/seek/pct/N`, `/volume/N|up|down`, `/live|test|bg/on|off|toggle`, `/state`.
+- Protections : l'écran de la régie n'est jamais recouvert par une sortie en plein écran ou par le mapping ; raccourci de secours **Ctrl+Maj+F12** (Cmd+Maj+F12) pour masquer / réafficher les sorties ; passage en live qui ferme les fenêtres de réglage ; raccourcis bloqués derrière une fenêtre de réglage ; valeurs de télécommande invalides ignorées ; reprise automatique si le pilote graphique se réinitialise.
+- Aperçu de la régie : son coupé en permanence, plus de bouton de volume.
+- Mac : l'appli s'appelle « Point Video.app » (le Finder et le Dock affichent « Point Vidéo ») ; chaque version Mac est démarrée automatiquement avant publication.
+- *Video mapping (up to 4 projectors, edge blending, grid warp, masks), Companion module for the Mirabox N4 Pro, new remote commands, control-screen protection, muted preview.*
 
 made by French AV 🇫🇷

@@ -458,6 +458,42 @@ body.mac .win-only { display: none !important; }
 .egg > span { display: inline-flex; align-items: center; gap: 7px; }
 .egg:hover { opacity: .9; }
 
+/* ---------- Mapping (bêta) ---------- */
+body:not(.mapping) .map-only { display: none !important; }
+body.mapping .no-map { display: none !important; }
+.betaTag { font: 600 12px "Barlow Semi Condensed", sans-serif; text-transform: none; color: #12161d; background: var(--accent); border-radius: 4px; padding: 1px 7px; vertical-align: 4px; margin-left: 6px; }
+.mapDialog { width: min(1500px, 97vw); height: 92vh; max-height: 92vh; display: flex; flex-direction: column; overflow: hidden; padding-bottom: 12px; }
+.mapHeadBtns { display: flex; gap: 8px; align-items: center; }
+.mapBody { flex: 1; min-height: 0; display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 18px; }
+.mapSide { overflow-y: auto; padding-right: 6px; }
+.mapSide section { border-top: 1px solid var(--line); padding: 8px 0 12px; }
+.mapSide section:first-child { border-top: 0; }
+.mapSide h3 { margin: 4px 0 8px; }
+.mapSide h4 { margin: 12px 0 6px; font: 600 13px "Barlow Semi Condensed", sans-serif; color: var(--muted); }
+.mapRow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; align-items: end; }
+.mapRow.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.mapRow label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+.mapRow input, .mapRow select { width: 100%; min-width: 0; }
+.mapRow .pair { display: flex; align-items: center; gap: 4px; }
+.mapRow .pair input, .mapRow .pair select { width: 100%; }
+.mapRow .chks { display: grid; gap: 2px; }
+.mapSide label.slider { display: grid; grid-template-columns: 1fr 52px; gap: 2px 8px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.mapSide label.slider input { grid-column: 1; }
+.mapSide label.slider span { grid-column: 2; grid-row: 1 / span 2; align-self: end; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.mpTabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.mpTab { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; }
+.mpTab i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
+.mpTab.on { border-color: var(--c); box-shadow: inset 0 -2px 0 var(--c); }
+.mpTab.add, .mpTab.rem { min-width: 30px; justify-content: center; }
+.mapMain { display: flex; flex-direction: column; min-height: 0; gap: 8px; }
+.mapViews { align-self: flex-start; }
+#mapCanvas { flex: 1; min-height: 0; width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #0b0e13; cursor: crosshair; outline: none; touch-action: none; }
+#mapCanvas:focus-visible { border-color: var(--accent); }
+
+.mapWarn { margin: 0 0 12px; padding: 10px 14px; border: 1px solid #e0a030; border-radius: 8px; background: rgba(224, 160, 48, .1); display: grid; gap: 8px; }
+.mapWarn .mw { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; }
+.mapWarn .mw span { flex: 1; min-width: 240px; }
+
 /* Aperçu de la régie : jamais de son, donc pas de bouton de volume dans les commandes de la vidéo */
 #pvVideo::-webkit-media-controls-mute-button,
 #pvVideo::-webkit-media-controls-volume-slider,
