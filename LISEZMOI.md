@@ -12,7 +12,7 @@ Lecteur vidéo de régie pour conférences et concerts, sous Windows et Mac.
 ## Sur Mac
 
 - Deux versions : **Apple Silicon** (Mac M1, M2, M3, M4…) et **Intel**. Pour savoir laquelle prendre : menu Pomme > À propos de ce Mac (ligne « Puce » = Apple Silicon, « Processeur Intel » = Intel).
-- Dézipper, puis glisser **Point Vidéo** dans le dossier Applications. Depuis la version 3.1.0, l'appli s'appelle « Point Video.app » sur le disque (le Finder et le Dock affichent « Point Vidéo ») : mettre l'ancienne « Point Vidéo » à la corbeille, les réglages sont conservés.
+- Dézipper, puis glisser **Point Vidéo** dans le dossier Applications. Depuis la version 3.0.0, l'appli s'appelle « Point Video.app » sur le disque (le Finder et le Dock affichent « Point Vidéo ») : mettre l'ancienne « Point Vidéo » à la corbeille, les réglages sont conservés.
 - Premier lancement : le logiciel n'est pas signé par Apple, macOS le bloque une première fois. Ouvrir Réglages Système > Confidentialité et sécurité, puis « Ouvrir quand même » en bas de la page (sur les anciens macOS : clic droit sur l'app > Ouvrir). Ensuite il s'ouvre normalement.
 - **Retour Master** : macOS demande l'autorisation « Enregistrement de l'écran » pour afficher la vidéo des sorties dans la fenêtre principale. L'accepter puis relancer Point Vidéo.
 - **Réseau local** : accepter la demande d'accès au réseau local (ATEM, OSC, HTTP, PC de secours).

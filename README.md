@@ -12,7 +12,7 @@ Video playback for conferences and concerts, on Windows and Mac.
 ## On Mac
 
 - Two versions: **Apple Silicon** (M1, M2, M3, M4… Macs) and **Intel**. To know which one: Apple menu > About This Mac (“Chip” line = Apple Silicon, “Processor … Intel” = Intel).
-- Unzip, then drag **Point Vidéo** into the Applications folder. Since version 3.1.0 the app is called “Point Video.app” on disk (Finder and Dock show “Point Vidéo”): move the old “Point Vidéo” to the Trash, settings are kept.
+- Unzip, then drag **Point Vidéo** into the Applications folder. Since version 3.0.0 the app is called “Point Video.app” on disk (Finder and Dock show “Point Vidéo”): move the old “Point Vidéo” to the Trash, settings are kept.
 - First launch: the software is not signed by Apple, so macOS blocks it once. Open System Settings > Privacy & Security, then “Open Anyway” at the bottom of the page (on older macOS: right-click the app > Open). After that it opens normally.
 - **Master monitor**: macOS asks for “Screen Recording” permission to show the outputs' video in the main window. Allow it, then restart Point Vidéo.
 - **Local network**: accept the local network access request (ATEM, OSC, HTTP, backup PC).
