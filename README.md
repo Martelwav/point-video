@@ -134,9 +134,9 @@ The app reads `https://martelwav.github.io/french-av/updates/point-video.json` (
 The **Companion** folder of the zip contains the “Point Vidéo” module for [Companion](https://bitfocus.io/companion) (3.4 or later).
 
 1. In Point Vidéo: **Settings → Remote → HTTP server** (advanced mode).
-2. In Companion: **Modules → Import module** → `frenchav-pointvideo-1.0.0.tgz`, then add a “Point Vidéo” connection (IP address of the Point Vidéo computer, port 7333).
+2. In Companion: **Modules → Import module** → `frenchav-pointvideo-1.1.0.tgz`, then add a “Point Vidéo” connection (IP address of the Point Vidéo computer, port 7333).
 3. N4 Pro: quit the Mirabox software, enable “Mirabox Stream Dock” in **Surfaces**, then drag the presets:
-   - **N4 Pro / molettes** onto the 4 touch-strip buttons: pick the cue (next cue name, press = GO), scrub ±2 s (time left + bar, press = pause), pick a spot in the cue (marker on the bar, press = go there), volume;
+   - **N4 Pro / molettes** onto the 4 touch-strip buttons: pick the cue (next cue name, press = GO), scrub ±2 s (time left + bar, press = pause), pick a spot in the cue (marker on the bar, press = go there), master volume (press = mute), **selected cue timeline** to set in and out points (±0.5 s press = In here, ±1 frame press = Out here), frame-by-frame playback, list sections, cue volume, fade-to-black time;
    - **Transport** and **Cues** onto the 10 keys: GO, pause, black, cues with their name (red on air, green = next GO).
 
 Moving within a cue is refused in live mode, like the progress bar. Details: `Companion/LISEZMOI.txt`.

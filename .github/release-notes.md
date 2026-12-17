@@ -9,7 +9,7 @@ Lecteur vidéo de régie pour conférences et concerts, en français et en angla
 | `Point-Video-__VERSION__-Windows.zip` | Windows 10 / 11, 64 bits — installateur / installer |
 | `Point-Video-__VERSION__-Mac-Apple-Silicon.zip` | Mac M1, M2, M3, M4… — macOS 12+ |
 | `Point-Video-__VERSION__-Mac-Intel.zip` | Mac Intel — macOS 12+ |
-| `frenchav-pointvideo-1.0.0.tgz` | Module Companion (Mirabox N4 Pro, Stream Deck…) — aussi dans le dossier « Companion » des zips |
+| `frenchav-pointvideo-1.1.0.tgz` | Module Companion (Mirabox N4 Pro, Stream Deck…) — aussi dans le dossier « Companion » des zips |
 
 Chaque zip contient aussi le mode d'emploi (FR et EN), les icônes Stream Deck et le module Companion. / Each zip also includes the guide (FR and EN), Stream Deck icons and the Companion module.
 
@@ -26,6 +26,8 @@ Chaque zip contient aussi le mode d'emploi (FR et EN), les icônes Stream Deck e
 **3.2.0** — **Rechercher une mise à jour** : Paramètres > Mise à jour vérifie sur le site French AV si une version plus récente existe, affiche ses nouveautés, la télécharge et l'installe (Windows : ouvre l'installateur ; Mac : remplace l'appli et la relance). Vérification discrète au démarrage, désactivable. Refusé en mode live et pendant une lecture. / *Check for updates: Settings > Update checks the French AV website, downloads and installs the new version (Windows: opens the installer; Mac: replaces the app and relaunches). Optional quiet check at startup.*
 
 **Mélangeur OSEE GoStream** (Duet, Duet 8 ISO, Deck) : Paramètres > Mélangeur vidéo, choisir « OSEE GoStream » et son adresse IP. Les mêmes commandes de cue que l'ATEM : au lancement et à la fin du cue, choisir l'entrée (ou lecteur média, couleur, mire), coupe, transition auto ou preview, audio activé ou AFV, avec délai. / *OSEE GoStream switcher control (Duet, Duet 8 ISO, Deck): same per-cue commands as the ATEM.*
+
+**Molettes N4 Pro / Companion (module 1.1.0)** : muet master (appui sur la molette volume, ou clic sur la valeur du volume), timeline du cue sélectionné pour poser le début et la fin (±0,5 s et ±1 image, appui = Début ici / Fin ici), lecture image par image, sauts de partie en partie dans la liste, volume du cue, durée du fondu au noir. Nouvelles commandes HTTP/OSC : `/mute`, `/pvseek`, `/in`, `/out`, `/inout/clear`, `/cuevol`, `/blackfade`, `/section/next`. / *N4 Pro knobs: master mute, cue timeline to set in/out, frame jog, sections, cue volume, fade-to-black time.*
 
 **3.1.0** — **Télécommande sur téléphone ou tablette**, comme dans BAL : bouton **TÉLÉCOMMANDE** en bas de la fenêtre, QR code à scanner, aucune application à installer. GO, pause, noir, coupe, cue à l'antenne avec temps restant et barre pour aller à un endroit du cue, cue suivant et notes en gros, liste des cues ou pads, volume, mode live, mire et fond. Code PIN possible, réseau local uniquement, verrou du mode live respecté. / *Phone or tablet remote (like BAL): REMOTE button, QR code, no app to install; GO, cues, pads, time left, notes, volume; optional PIN.*
 

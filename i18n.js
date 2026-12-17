@@ -729,6 +729,9 @@
     "Lecteur média 2 (clé)": "Media player 2 (key)",
     "Multi-source": "Multi-source",
     "Source ": "Source ",
+    // ---- Muet master
+    "MUET": "MUTE",
+    "Cliquer pour couper / rétablir le son (muet)": "Click to mute / unmute",
   };
 
   let lang = 'fr';

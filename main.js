@@ -989,7 +989,8 @@ ipcMain.handle('restore-display-modes', () => { restoreDisplayModesSync(); retur
 let httpServer = null, httpState = { port: 0, error: null }, failedKeys = [];
 const remote = (action, arg) => send(controlWin, 'status', { type: 'remote', action, arg });
 // Commandes de télécommande par adresse (HTTP) : /go /pause /stop /cut /next /prev /cue/N /select/N /seek/+5 /seek/-5
-// /seek/pct/50 /volume/80 /volume/up /volume/down /live/on|off|toggle /test/toggle /bg/toggle
+// /seek/pct/50 /volume/80 /volume/up /volume/down /live/on|off|toggle /test/toggle /bg/toggle /mute/toggle
+// /pvseek/2 /pvseek/pct/50 /pvstart /pvend /in /out /inout/clear /cuevol/80 /blackfade/1.5 /section/next|prev
 function parseRemote(url) {
   const dec = x => { try { return decodeURIComponent(x); } catch { return ''; } };   // %E9 seul, etc. : adresse invalide
   const p = url.split('/').filter(Boolean).map(dec);
@@ -1004,8 +1005,19 @@ function parseRemote(url) {
     case 'volume':
       if (p[1] === 'up' || p[1] === 'down') return { action: 'volume', arg: p[1] === 'up' ? '+5' : '-5' };
       return n(p[1]) !== null ? { action: 'volume', arg: n(p[1]) } : null;
-    case 'live': case 'test': case 'bg':
+    case 'live': case 'test': case 'bg': case 'mute':
       return ['on', 'off', 'toggle'].includes(p[1] || 'toggle') ? { action: p[0], arg: p[1] || 'toggle' } : null;
+    // Timeline du cue sélectionné (aperçu) : /pvseek/2, /pvseek/-0.5, /pvseek/pct/50, /pvstart, /pvend, /in, /out, /inout/clear
+    case 'pvseek':
+      if (p[1] === 'pct' && n(p[2]) !== null) return { action: 'pvseekpct', arg: n(p[2]) };
+      return n(p[1]) !== null ? { action: 'pvseek', arg: n(p[1]) } : null;
+    case 'pvstart': case 'pvend': return p.length === 1 ? { action: p[0] } : null;
+    case 'in': return p.length === 1 ? { action: 'setin' } : null;
+    case 'out': return p.length === 1 ? { action: 'setout' } : null;
+    case 'inout': return p[1] === 'clear' ? { action: 'clearinout' } : null;
+    // Volume du cue sélectionné (0-200), durée du fondu au noir (s), partie suivante / précédente
+    case 'cuevol': case 'blackfade': return n(p[1]) !== null ? { action: p[0], arg: n(p[1]) } : null;
+    case 'section': return p[1] === 'next' || p[1] === 'prev' ? { action: 'section', arg: p[1] === 'next' ? 1 : -1 } : null;
   }
   return null;
 }
@@ -1159,13 +1171,15 @@ function parseOsc(buf) {
 }
 function onOsc(msg) {
   // Commandes à valeur : /pv/select 3, /pv/seek 5 (ou -5), /pv/seekpct 50, /pv/volume 80
-  const x = /^\/(?:pv\/)?(select|seek|seekpct|volume|live|test|bg)$/i.exec(msg.addr);
+  const x = /^\/(?:pv\/)?(select|seek|seekpct|volume|live|test|bg|mute|pvseek|pvseekpct|cuevol|blackfade|section)$/i.exec(msg.addr);
   if (x) {
     const a = x[1].toLowerCase(), v = msg.args.length ? Number(msg.args[0]) : NaN;
-    if (['live', 'test', 'bg'].includes(a)) { remote(a, msg.args.length ? (v ? 'on' : 'off') : 'toggle'); return; }
+    if (['live', 'test', 'bg', 'mute'].includes(a)) { remote(a, msg.args.length ? (v ? 'on' : 'off') : 'toggle'); return; }
     if (Number.isFinite(v)) remote(a, v);
     return;
   }
+  const y = /^\/(?:pv\/)?(in|out|clearinout|pvstart|pvend)$/i.exec(msg.addr);
+  if (y) { if (msg.args.length && !Number(msg.args[0])) return; const a = y[1].toLowerCase(); remote(a === 'in' ? 'setin' : a === 'out' ? 'setout' : a); return; }
   const m = /^\/(?:pv\/)?(go|pause|stop|next|prev|cut|cue)(?:\/(\d+))?$/i.exec(msg.addr);
   if (!m) return;
   const a = m[1].toLowerCase();

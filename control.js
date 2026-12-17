@@ -735,7 +735,22 @@ $('pvImg').addEventListener('load', updateCropOverlay);
 function previewTime() {
   const c = selCue();
   if (stillPreview(c)) return num($('pvScrub').value);
+  // Pas d'aperçu vidéo (son lu par ffmpeg…) : position réglée à distance, sinon le début du cue
+  if ($('pvVideo').style.display === 'none') return c && S.pvRemote && S.pvRemote.id === c.id ? S.pvRemote.t : (c && c.in) || 0;
   return $('pvVideo').currentTime || 0;
+}
+
+// Déplace la tête de lecture de l'aperçu (télécommande : molette « timeline du cue »)
+function setPreviewTime(t) {
+  const c = selCue(); if (!c) return;
+  if (stillPreview(c)) {
+    $('pvScrub').value = String(t);
+    $('pvScrubT').textContent = fmtCs(t);
+    requestFrame(c, t, 120, 640);
+  } else if ($('pvVideo').style.display !== 'none') {
+    const v = $('pvVideo'); v.pause(); v.currentTime = t;
+  }
+  S.pvRemote = { id: c.id, t };
 }
 
 function updateCropOverlay() {
@@ -1273,7 +1288,7 @@ api.onStatus(m => {
 
 function resyncOutput(id) {
   const t = id ? [id] : null;
-  api.toOutput(t, { type: 'master', value: S.master / 100 });
+  api.toOutput(t, { type: 'master', value: masterOut() });
   api.toOutput(t, { type: 'sink', id: S.sinkId });
   sendRoute(t);
   api.toOutput(t, { type: 'policy', preloadWhilePlaying: !!S.config.preloadWhilePlaying });
@@ -1762,6 +1777,57 @@ function remoteAction(action, arg) {
       peerTell({ type: 'seek', cueId: m.cueId, t: tt });
       break;
     }
+    case 'mute': setMute(arg === 'toggle' ? !S.muted : arg === 'on'); break;
+    // Timeline du cue sélectionné (aperçu) : se déplacer, puis poser l'entrée / la sortie. Hors mode live.
+    case 'pvseek': case 'pvseekpct': {
+      const c = selCue();
+      if (S.locked || !c || !(c.type === 'video' || c.type === 'audio')) break;
+      const dur = (c.meta && c.meta.duration) || 0;
+      if (!(dur > 0)) break;
+      const t0 = previewTime();
+      const t = action === 'pvseek' ? t0 + Number(arg) : Number(arg) / 100 * dur;
+      if (!Number.isFinite(t)) break;
+      setPreviewTime(Math.max(0, Math.min(dur - 0.04, t)));
+      break;
+    }
+    case 'setin': if (!S.locked && selCue()) $('btnSetIn').click(); break;
+    case 'setout': if (!S.locked && selCue()) $('btnSetOut').click(); break;
+    case 'clearinout': if (!S.locked && selCue()) $('btnClearIO').click(); break;
+    case 'pvstart': case 'pvend': {
+      // Aller au début / à la fin réglés du cue dans l'aperçu
+      const c = selCue(); if (S.locked || !c || !c.meta || !(c.meta.duration > 0)) break;
+      setPreviewTime(action === 'pvstart' ? (c.in || 0) : Math.max(0, (c.out || c.meta.duration) - 0.04));
+      break;
+    }
+    case 'cuevol': {
+      const c = selCue(); if (S.locked || !c || c.vol == null) break;
+      const v = typeof arg === 'string' && /^[+-]/.test(arg) ? c.vol + Number(arg) : Number(arg);
+      if (!Number.isFinite(v)) break;
+      c.vol = Math.max(0, Math.min(200, Math.round(v)));
+      updateInspector(false); cueChanged(c);
+      break;
+    }
+    case 'blackfade': {
+      if (S.locked) break;
+      const cur = blackFade();
+      const v = typeof arg === 'string' && /^[+-]/.test(arg) ? cur + Number(arg) : Number(arg);
+      if (!Number.isFinite(v)) break;
+      $('fBlackFade').value = String(Math.round(Math.max(0, Math.min(30, v)) * 10) / 10); setDirty();
+      break;
+    }
+    case 'section': {
+      // Sauter à la partie suivante / précédente de la liste
+      const dir = Number(arg) < 0 ? -1 : 1;
+      const idx = selIndex();
+      const heads = S.cues.map((x, i) => (x.type === 'section' ? i : -1)).filter(i => i >= 0);
+      let target;
+      if (dir > 0) target = heads.find(i => i > idx);
+      else { const cur = [...heads].reverse().find(i => i < idx); target = [...heads].reverse().find(i => i < (cur ?? -1)); if (target === undefined && cur !== undefined) target = -1; }
+      if (target === undefined) break;
+      const first = S.cues.findIndex((x, i) => i > target && isPlayable(x));
+      if (first >= 0) select(S.cues[first].id);
+      break;
+    }
     case 'volume': {
       const v = typeof arg === 'string' && /^[+-]/.test(arg) ? S.master + Number(arg) : Number(arg);
       if (!Number.isFinite(v)) break;
@@ -1797,10 +1863,12 @@ setInterval(() => {
       progress: info ? info.pct : 0, loop: m.passes === -1
     } : null,
     next: nx ? { num: cueNum(nx), name: nx.name, color: COLORS[nx.color] || '', note: nx.note || '' } : null,
-    selected: sel && isPlayable(sel) ? { num: cueNum(sel), name: sel.name } : null,
+    selected: sel && isPlayable(sel) ? { num: cueNum(sel), name: sel.name, vol: sel.vol ?? null, in: sel.in || 0, out: sel.out || 0,
+      duration: (sel.meta && sel.meta.duration) || 0, pv: (sel.type === 'video' || sel.type === 'audio') ? previewTime() : null } : null,
+    mute: !!S.muted, blackFade: blackFade(),
     cues: list.slice(0, 200).map(x => ({ num: cueNum(x), name: x.name, color: COLORS[x.color] || '', note: x.note || '', playing: playingIds().has(x.id),
       dur: (x.meta && x.meta.duration) || 0, section: secs.get(x) || '' })),
-    editable: editable(),
+    editable: !S.locked,
     volume: S.master, live: !!S.locked, test: !!S.test, bg: !!S.bgOn, show: S.showPath ? fileName(S.showPath) : ''
   });
 }, 150);
@@ -2518,10 +2586,23 @@ $('selAudio').addEventListener('change', e => {
 });
 if (navigator.mediaDevices) navigator.mediaDevices.ondevicechange = loadAudio;
 
+// Muet master : coupe le son des sorties sans perdre le réglage du volume
+function masterOut() { return S.muted ? 0 : S.master / 100; }
+function showMaster() {
+  $('masterVal').textContent = S.muted ? T('MUET') : S.master;
+  $('masterVal').classList.toggle('muted', !!S.muted);
+}
+function setMute(on) {
+  S.muted = !!on; showMaster();
+  api.toOutput(null, { type: 'master', value: masterOut() });
+}
+$('masterVal').addEventListener('click', () => setMute(!S.muted));
+$('masterVal').title = T('Cliquer pour couper / rétablir le son (muet)');
 $('rngMaster').addEventListener('input', e => {
   S.master = Number(e.target.value);
-  $('masterVal').textContent = S.master;
-  api.toOutput(null, { type: 'master', value: S.master / 100 });
+  if (S.muted && S.master > 0) S.muted = false;   // toucher le volume enlève le muet
+  showMaster();
+  api.toOutput(null, { type: 'master', value: masterOut() });
 });
 
 /* ====================================================================== */

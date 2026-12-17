@@ -131,12 +131,12 @@ La mise à jour est refusée en mode live et pendant une lecture ; un show non e
 Le dossier **Companion** du zip contient le module « Point Vidéo » pour [Companion](https://bitfocus.io/companion) (3.4 ou plus récent).
 
 1. Dans Point Vidéo : **Paramètres → Télécommande → Serveur HTTP** (mode avancé).
-2. Dans Companion : **Modules → Importer un module** → `frenchav-pointvideo-1.0.0.tgz`, puis ajouter une connexion « Point Vidéo » (adresse IP du PC Point Vidéo, port 7333).
+2. Dans Companion : **Modules → Importer un module** → `frenchav-pointvideo-1.1.0.tgz`, puis ajouter une connexion « Point Vidéo » (adresse IP du PC Point Vidéo, port 7333).
 3. N4 Pro : quitter le logiciel Mirabox, activer « Mirabox Stream Dock » dans **Surfaces**, puis glisser les préréglages :
-   - **N4 Pro / molettes** sur les 4 boutons de la barre tactile : choisir le cue (nom du cue suivant, appui = GO), défiler ±2 s (temps restant + barre, appui = pause), choisir un endroit du cue (repère sur la barre, appui = y aller), volume ;
+   - **N4 Pro / molettes** sur les 4 boutons de la barre tactile : choisir le cue (nom du cue suivant, appui = GO), défiler ±2 s (temps restant + barre, appui = pause), choisir un endroit du cue (repère sur la barre, appui = y aller), volume master (appui = muet), **timeline du cue sélectionné** pour régler début et fin (±0,5 s appui = Début ici, ±1 image appui = Fin ici), lecture image par image, parties de la liste, volume du cue, durée du fondu au noir ;
    - **Transport** et **Cues** sur les 10 touches : GO, pause, noir, cues avec leur nom (rouge à l'antenne, vert = prochain GO).
 
-Avancer dans un cue est refusé en mode live, comme la barre de progression. Détails : `Companion/LISEZMOI.txt`.
+Avancer dans un cue, régler début/fin, volume du cue et fondu au noir sont refusés en mode live ; le muet master reste possible. Le muet se coupe aussi en cliquant sur la valeur du volume en haut de la régie. Détails : `Companion/LISEZMOI.txt`.
 
 ## Protections
 

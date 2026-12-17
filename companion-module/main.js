@@ -16,6 +16,13 @@ const tc = (s) => {
 	const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60
 	return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0')
 }
+// Temps au dixième de seconde (réglage des points d'entrée / sortie)
+const tc2 = (s) => {
+	if (s == null || !isFinite(s)) return '--:--'
+	s = Math.max(0, s)
+	const m = Math.floor(s / 60), x = s - m * 60
+	return m + ':' + x.toFixed(1).padStart(4, '0')
+}
 const bar = (pct, n = 10, mark = null) => {
 	const f = Math.round((Math.max(0, Math.min(100, pct || 0)) / 100) * n)
 	const a = Array.from({ length: n }, (_, i) => (i < f ? '█' : '░'))
@@ -116,6 +123,14 @@ class PointVideo extends InstanceBase {
 			volume: String(Math.round(s.volume ?? 0)),
 			live: s.live ? 'LIVE' : 'EDIT',
 			show: s.show || '',
+			mute: s.mute ? 'MUET' : '',
+			volume_txt: s.mute ? 'MUET' : String(Math.round(s.volume ?? 0)) + ' %',
+			sel_vol: sel && sel.vol != null ? String(sel.vol) : '',
+			sel_in: sel && sel.duration ? tc2(sel.in || 0) : '--:--',
+			sel_out: sel && sel.duration ? tc2(sel.out || sel.duration) : '--:--',
+			sel_duration: sel && sel.duration ? tc(sel.duration) : '--:--',
+			pv_time: sel && sel.pv != null ? tc2(sel.pv) : '--:--',
+			blackfade: s.blackFade != null ? String(s.blackFade).replace('.', ',') + ' s' : '',
 		}
 		// Le repère « Aller à » suit la lecture tant qu'on ne tourne pas la molette (5 s sans toucher = il revient sur la lecture)
 		const key = p ? p.num + '|' + p.name : ''
@@ -145,7 +160,7 @@ class PointVideo extends InstanceBase {
 
 	actions() {
 		const simple = (name, path) => ({ name, options: [], callback: () => this.send(path) })
-		const num = (id, label, def = 1) => ({ type: 'number', id, label, default: def, min: -100000, max: 100000 })
+		const num = (id, label, def = 1) => ({ type: 'number', id, label, default: def, min: -100000, max: 100000, step: 0.01 })
 		const mode = { type: 'dropdown', id: 'mode', label: 'Mode', default: 'toggle', choices: [{ id: 'toggle', label: 'Basculer' }, { id: 'on', label: 'Activer' }, { id: 'off', label: 'Désactiver' }] }
 		return {
 			go: simple('GO (lancer le cue sélectionné)', '/go'),
@@ -192,6 +207,43 @@ class PointVideo extends InstanceBase {
 					this.send('/volume/' + v)
 				},
 			},
+			mute: { name: 'Muet master (couper / rétablir le son)', options: [mode], callback: (a) => this.send('/mute/' + a.options.mode) },
+			pv_seek: {
+				name: 'Timeline du cue sélectionné : avancer / reculer (s)',
+				options: [num('s', 'Secondes (négatif = reculer, 0,04 = une image)', 0.5)],
+				callback: (a) => this.send('/pvseek/' + a.options.s),
+			},
+			pv_seek_pct: { name: 'Timeline du cue sélectionné : aller à (%)', options: [num('p', 'Position en %', 0)], callback: (a) => this.send('/pvseek/pct/' + a.options.p) },
+			pv_start: simple('Timeline du cue sélectionné : aller au début réglé', '/pvstart'),
+			pv_end: simple('Timeline du cue sélectionné : aller à la fin réglée', '/pvend'),
+			set_in: simple('Début ici (point d\'entrée du cue sélectionné)', '/in'),
+			set_out: simple('Fin ici (point de sortie du cue sélectionné)', '/out'),
+			clear_inout: simple('Effacer début et fin du cue sélectionné', '/inout/clear'),
+			cuevol_set: { name: 'Volume du cue sélectionné (%)', options: [num('v', 'Volume % (0 à 200)', 100)], callback: (a) => this.send('/cuevol/' + Math.max(0, Math.min(200, a.options.v))) },
+			cuevol_adjust: {
+				name: 'Volume du cue sélectionné : monter / baisser',
+				options: [num('d', 'Pas en % (négatif = baisser)', 2)],
+				callback: (a) => {
+					const sel = this.state.selected
+					if (!sel || sel.vol == null) return
+					const v = Math.max(0, Math.min(200, Math.round(sel.vol + Number(a.options.d || 0))))
+					sel.vol = v
+					this.setVariableValues({ sel_vol: String(v) })
+					this.send('/cuevol/' + v)
+				},
+			},
+			blackfade_adjust: {
+				name: 'Durée du fondu au noir : allonger / raccourcir',
+				options: [num('d', 'Pas en secondes (négatif = raccourcir)', 0.1)],
+				callback: (a) => {
+					const v = Math.max(0, Math.min(30, Math.round(((this.state.blackFade ?? 1) + Number(a.options.d || 0)) * 10) / 10))
+					this.state.blackFade = v
+					this.setVariableValues({ blackfade: String(v).replace('.', ',') + ' s' })
+					this.send('/blackfade/' + v)
+				},
+			},
+			section_next: simple('Partie suivante de la liste (sélection)', '/section/next'),
+			section_prev: simple('Partie précédente de la liste (sélection)', '/section/prev'),
 			live: { name: 'Mode live (verrou)', options: [mode], callback: (a) => this.send('/live/' + a.options.mode) },
 			test: { name: 'Mire', options: [mode], callback: (a) => this.send('/test/' + a.options.mode) },
 			bg: { name: 'Fond', options: [mode], callback: (a) => this.send('/bg/' + a.options.mode) },
@@ -225,6 +277,11 @@ class PointVideo extends InstanceBase {
 			cue_color: {
 				type: 'advanced', name: 'Couleur du cue N (celle de Point Vidéo)', options: [cueOpt],
 				callback: (f) => { const c = this.cueAt(f.options.n); const rgb = c && hexToRgb(c.color); return rgb ? { bgcolor: combineRgb(...rgb.map((x) => Math.round(x * 0.55))) } : {} },
+			},
+			mute_on: { type: 'boolean', name: 'Master muet', defaultStyle: { bgcolor: RED, color: WHITE }, options: [], callback: () => !!this.state.mute },
+			timeline_graphic: {
+				type: 'advanced', name: 'Timeline du cue sélectionné : début (vert), fin (rouge), position (blanc)', options: [],
+				callback: (f) => this.drawTimeline(f),
 			},
 			live_on: { type: 'boolean', name: 'Mode live actif', defaultStyle: { bgcolor: RED, color: WHITE }, options: [], callback: () => !!this.state.live },
 			test_on: { type: 'boolean', name: 'Mire affichée', defaultStyle: { bgcolor: BLUE, color: WHITE }, options: [], callback: () => !!this.state.test },
@@ -261,6 +318,28 @@ class PointVideo extends InstanceBase {
 		return { imageBuffer: buf, imageBufferEncoding: { pixelFormat: 'RGBA' }, imageBufferPosition: { x: 0, y: H - h, width: w, height: h } }
 	}
 
+	// Timeline du cue sélectionné : zone jouée entre début et fin, position de l'aperçu en blanc
+	drawTimeline(f) {
+		const W = (f.image && f.image.width) || 72, H = (f.image && f.image.height) || 72
+		const h = Math.max(6, Math.round(H * 0.12)), w = W
+		const buf = Buffer.alloc(w * h * 4)
+		const sel = this.state.selected
+		const d = sel && sel.duration > 0 ? sel.duration : 0
+		const X = (t) => Math.max(0, Math.min(w - 1, Math.round((t / d) * (w - 1))))
+		const xi = d ? X(sel.in || 0) : -10, xo = d ? X(sel.out || d) : -10, xp = d && sel.pv != null ? X(sel.pv) : -10
+		for (let y = 0; y < h; y++) {
+			for (let x = 0; x < w; x++) {
+				const i = (y * w + x) * 4
+				let c = !d ? [45, 45, 45] : x >= xi && x <= xo ? [70, 90, 120] : [35, 35, 35]
+				if (d && Math.abs(x - xi) <= 0) c = [40, 200, 90]
+				if (d && Math.abs(x - xo) <= 0) c = [230, 50, 50]
+				if (Math.abs(x - xp) <= 1) c = [255, 255, 255]
+				buf[i] = c[0]; buf[i + 1] = c[1]; buf[i + 2] = c[2]; buf[i + 3] = 255
+			}
+		}
+		return { imageBuffer: buf, imageBufferEncoding: { pixelFormat: 'RGBA' }, imageBufferPosition: { x: 0, y: H - h, width: w, height: h } }
+	}
+
 	variables() {
 		const v = [
 			['program_num', 'Cue à l\'antenne : numéro'], ['program_name', 'Cue à l\'antenne : nom'], ['program_state', 'Cue à l\'antenne : état'],
@@ -269,6 +348,9 @@ class PointVideo extends InstanceBase {
 			['selected_num', 'Cue sélectionné : numéro'], ['selected_name', 'Cue sélectionné : nom'], ['volume', 'Volume master (%)'],
 			['live', 'Mode (LIVE / EDIT)'], ['show', 'Show ouvert'], ['target_pct', 'Repère « Aller à » (%)'],
 			['target_time', 'Repère « Aller à » (temps)'], ['target_bar', 'Barre avec repère « Aller à » (texte)'],
+			['mute', 'Master muet (MUET ou vide)'], ['volume_txt', 'Volume master ou MUET'], ['sel_vol', 'Cue sélectionné : volume (%)'],
+			['sel_in', 'Cue sélectionné : début'], ['sel_out', 'Cue sélectionné : fin'], ['sel_duration', 'Cue sélectionné : durée du fichier'],
+			['pv_time', 'Cue sélectionné : position dans la timeline'], ['blackfade', 'Durée du fondu au noir'],
 		].map(([variableId, name]) => ({ variableId, name }))
 		for (let i = 1; i <= CUE_VARS; i++) {
 			v.push({ variableId: `cue_${i}_name`, name: `Cue en position ${i} : nom` })
@@ -339,9 +421,39 @@ class PointVideo extends InstanceBase {
 		pr.knob_target = btn(K, 'Molette : choisir un endroit (appui = y aller)', `Aller à\n${V('target_time')}`, [act('target_go')], [
 			{ feedbackId: 'progress_graphic', options: { target: true, warn: 0 } },
 		], { size: '14', rotary: { rotate_left: [act('target_adjust', { d: -2 })], rotate_right: [act('target_adjust', { d: 2 })] } })
-		pr.knob_volume = btn(K, 'Molette : volume (appui = 100 %)', `Volume\n${V('volume')} %`, [act('volume_set', { v: 100 })], [], {
+		pr.knob_volume = btn(K, 'Molette : volume master (appui = muet)', `Volume\n${V('volume_txt')}`, [act('mute', { mode: 'toggle' })], [
+			{ feedbackId: 'mute_on', options: {}, style: { bgcolor: RED } },
+		], { size: '14', rotary: { rotate_left: [act('volume_adjust', { d: -2 })], rotate_right: [act('volume_adjust', { d: 2 })] } })
+		pr.knob_volume100 = btn(K, 'Molette : volume master (appui = 100 %)', `Volume\n${V('volume')} %`, [act('volume_set', { v: 100 })], [], {
 			size: '14', rotary: { rotate_left: [act('volume_adjust', { d: -2 })], rotate_right: [act('volume_adjust', { d: 2 })] },
 		})
+		pr.knob_in = btn(K, 'Molette : timeline du cue ±0,5 s (appui = Début ici)', `${V('selected_name')}\n${V('pv_time')}\nDébut ${V('sel_in')}`, [act('set_in')], [
+			{ feedbackId: 'timeline_graphic', options: {} },
+		], { size: '7', rotary: { rotate_left: [act('pv_seek', { s: -0.5 })], rotate_right: [act('pv_seek', { s: 0.5 })] } })
+		pr.knob_out = btn(K, 'Molette : timeline du cue ±1 image (appui = Fin ici)', `${V('selected_name')}\n${V('pv_time')}\nFin ${V('sel_out')}`, [act('set_out')], [
+			{ feedbackId: 'timeline_graphic', options: {} },
+		], { size: '7', rotary: { rotate_left: [act('pv_seek', { s: -0.04 })], rotate_right: [act('pv_seek', { s: 0.04 })] } })
+		pr.knob_jog = btn(K, 'Molette : lecture image par image ±0,04 s (appui = pause)', `${V('elapsed')}\n${V('program_name')}`, [act('pause')], [
+			{ feedbackId: 'program_paused', options: {}, style: { bgcolor: combineRgb(120, 90, 0) } },
+			{ feedbackId: 'progress_graphic', options: { target: false, warn: 10 } },
+		], { size: '14', rotary: { rotate_left: [act('seek_rel', { s: -0.04 })], rotate_right: [act('seek_rel', { s: 0.04 })] } })
+		pr.knob_sections = btn(K, 'Molette : partie suivante / précédente (appui = GO)', `Partie\n▶ ${V('next_name')}`, [act('go')], [], {
+			size: '14', rotary: { rotate_left: [act('section_prev')], rotate_right: [act('section_next')] },
+		})
+		pr.knob_cuevol = btn(K, 'Molette : volume du cue sélectionné (appui = 100 %)', `Vol. cue\n${V('sel_vol')} %`, [act('cuevol_set', { v: 100 })], [], {
+			size: '14', rotary: { rotate_left: [act('cuevol_adjust', { d: -2 })], rotate_right: [act('cuevol_adjust', { d: 2 })] },
+		})
+		pr.knob_blackfade = btn(K, 'Molette : durée du fondu au noir (appui = Noir)', `Fondu noir\n${V('blackfade')}`, [act('stop')], [], {
+			size: '14', rotary: { rotate_left: [act('blackfade_adjust', { d: -0.1 })], rotate_right: [act('blackfade_adjust', { d: 0.1 })] },
+		})
+		// Réglage des points d'entrée / sortie (touches)
+		const E = 'Entrée / sortie du cue'
+		pr.set_in = btn(E, 'Début ici', `DÉBUT ICI\n${V('sel_in')}`, [act('set_in')], [], { size: '14', bg: combineRgb(0, 80, 40) })
+		pr.set_out = btn(E, 'Fin ici', `FIN ICI\n${V('sel_out')}`, [act('set_out')], [], { size: '14', bg: combineRgb(110, 20, 20) })
+		pr.clear_io = btn(E, 'Effacer début et fin', 'EFFACER\nDÉBUT/FIN', [act('clear_inout')], [], { size: '14' })
+		pr.pv_start = btn(E, 'Aller au début réglé', '|◀ DÉBUT', [act('pv_start')], [{ feedbackId: 'timeline_graphic', options: {} }], { size: '14' })
+		pr.pv_end = btn(E, 'Aller à la fin réglée', 'FIN ▶|', [act('pv_end')], [{ feedbackId: 'timeline_graphic', options: {} }], { size: '14' })
+		pr.mute = btn('Transport', 'Muet master', 'MUET', [act('mute', { mode: 'toggle' })], [{ feedbackId: 'mute_on', options: {}, style: { bgcolor: RED } }])
 		pr.knob_scrub10 = btn(K, 'Molette : défiler ±10 s (appui = pause)', `${V('elapsed')}\n${V('remaining')}`, [act('pause')], [
 			{ feedbackId: 'progress_graphic', options: { target: false, warn: 10 } },
 		], { size: '14', rotary: { rotate_left: [act('seek_rel', { s: -10 })], rotate_right: [act('seek_rel', { s: 10 })] } })
