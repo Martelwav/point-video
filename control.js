@@ -1224,6 +1224,7 @@ api.onStatus(m => {
       break;
     case 'ready': resyncOutput(m.out); break;
     case 'remote': remoteAction(m.action, m.arg); break;
+    case 'web-remote': webRemoteUi(m); break;
     case 'audio-info': if (m.out === outIds()[0]) { S.audioChannels = m.channels; renderAudioRoute(); } break;
     case 'cue-ended': {
       if (!isSplit() && m.out !== outIds()[0]) break;
@@ -1691,24 +1692,31 @@ function remoteAction(action, arg) {
   }
 }
 
-/* ---------- État envoyé aux télécommandes (Companion, N4 Pro…) ---------- */
+/* ---------- État envoyé aux télécommandes (Companion, N4 Pro, téléphone…) ---------- */
+function sectionsMap() {
+  const m = new Map(); let sec = '';
+  for (const x of S.cues) { if (x.type === 'section') sec = x.name || ''; else m.set(x, sec); }
+  return m;
+}
 setInterval(() => {
   const r = S.config && S.config.remote;
-  if (!r || !r.http) return;
+  if (!r || !(r.http || (r.web && r.web.on))) return;
   const m = S.outs[focusOutId()], info = statusInfo(m), c = m && m.cueId ? cueById(m.cueId) : null;
   const sel = selCue(), list = playable();
-  const nx = armedCue();
+  const nx = armedCue(), secs = sectionsMap();
   S.remoteSig = (S.remoteSig || 0) + 1;
   api.remoteState({
     seq: S.remoteSig,
     program: c ? {
-      num: cueNum(c), name: c.name, color: c.color || '', state: m.ended ? 'held' : m.paused ? 'paused' : 'playing',
+      num: cueNum(c), name: c.name, color: COLORS[c.color] || '', note: c.note || '', state: m.ended ? 'held' : m.paused ? 'paused' : 'playing',
       time: m.time, duration: m.duration > 0 ? m.duration : 0, remaining: info && info.hasDur ? info.rem : null,
       progress: info ? info.pct : 0, loop: m.passes === -1
     } : null,
-    next: nx ? { num: cueNum(nx), name: nx.name, color: nx.color || '' } : null,
+    next: nx ? { num: cueNum(nx), name: nx.name, color: COLORS[nx.color] || '', note: nx.note || '' } : null,
     selected: sel && isPlayable(sel) ? { num: cueNum(sel), name: sel.name } : null,
-    cues: list.slice(0, 64).map(x => ({ num: cueNum(x), name: x.name, color: x.color || '', playing: playingIds().has(x.id) })),
+    cues: list.slice(0, 200).map(x => ({ num: cueNum(x), name: x.name, color: COLORS[x.color] || '', note: x.note || '', playing: playingIds().has(x.id),
+      dur: (x.meta && x.meta.duration) || 0, section: secs.get(x) || '' })),
+    editable: editable(),
     volume: S.master, live: !!S.locked, test: !!S.test, bg: !!S.bgOn, show: S.showPath ? fileName(S.showPath) : ''
   });
 }, 150);
@@ -2639,14 +2647,14 @@ document.addEventListener('keydown', e => {
 
   if (cmdKey(e) && k === 's') { e.preventDefault(); saveShow(e.shiftKey); return; }
   // Fenêtre de réglage ouverte : pas d'ouverture de show, de nouveau show ni d'annulation « en aveugle » derrière elle
-  const modalOpen = ['mapModal', 'warpModal', 'settings', 'fxModal', 'atemModal', 'checkModal'].some(id => !$(id).hidden);
+  const modalOpen = ['mapModal', 'warpModal', 'settings', 'fxModal', 'atemModal', 'checkModal', 'webModal'].some(id => !$(id).hidden);
   if (modalOpen && cmdKey(e) && ['o', 'n', 'z', 'y'].includes(k)) { e.preventDefault(); return; }
   if (cmdKey(e) && k === 'o') { e.preventDefault(); openShow(); return; }
   if (cmdKey(e) && k === 'n') { e.preventDefault(); newShow(); return; }
   if (cmdKey(e) && k === 'l') { e.preventDefault(); setLocked(!S.locked); return; }
   if (cmdKey(e) && !typing && (k === 'z' || k === 'y')) { e.preventDefault(); if (k === 'y' || e.shiftKey) redo(); else undo(); return; }
   if (keyCapture) return;
-  const modal = ['mapModal', 'warpModal', 'settings', 'fxModal', 'atemModal', 'checkModal'].find(id => !$(id).hidden);
+  const modal = ['mapModal', 'warpModal', 'settings', 'fxModal', 'atemModal', 'checkModal', 'webModal'].find(id => !$(id).hidden);
   if (modal) { if (e.key === 'Escape' && !typing) { if (modal === 'warpModal') $('warpCancel').click(); else if (modal === 'mapModal') mapClose(); else $(modal).hidden = true; } return; }
 
   if (typing) {
@@ -2710,3 +2718,37 @@ refreshConfig().then(() => {
 });
 historyReset();
 api.invoke('launch-file').then(r => { if (r) loadShowData(r); else checkRecovery(); });
+
+/* ---------- Télécommande sur téléphone / tablette ---------- */
+function webRemoteUi(st) {
+  S.web = st;
+  const b = $('btnWebRemote');
+  b.classList.toggle('on', !!st.on);
+  const n = (st.clients || []).length;
+  b.textContent = st.on ? T('Télécommande : active') + (n ? ` (${n})` : '') : T('Télécommande');
+  if ($('webModal').hidden) return;
+  if (document.activeElement !== $('webOn')) $('webOn').checked = !!st.wanted;
+  if (document.activeElement !== $('webPort')) $('webPort').value = st.port;
+  if (document.activeElement !== $('webPin')) $('webPin').value = st.pin || '';
+  $('webLive').hidden = !st.on;
+  $('webErr').hidden = !st.error; $('webErr').textContent = st.error ? L`Télécommande indisponible : ${st.error}` : '';
+  if (st.qr && $('webQr').src !== st.qr) $('webQr').src = st.qr;
+  $('webUrl').textContent = st.url + (st.pin ? '  ·  PIN ' + st.pin : '');
+  $('webOthers').textContent = st.others && st.others.length ? L`Si le téléphone ne trouve pas Point Vidéo (plusieurs cartes réseau) : ${st.others.join(', ')}` : '';
+  $('webClients').textContent = n ? L`Connectés : ${st.clients.map(c => `${c.device} (${c.ip})`).join(', ')}` : T('Aucun appareil connecté pour l\'instant.');
+}
+async function webRefresh() { webRemoteUi(await api.invoke('web-remote-status')); }
+async function webSave() {
+  const web = { on: $('webOn').checked, port: Number($('webPort').value) || 8080, pin: $('webPin').value.replace(/\D/g, '').slice(0, 8) };
+  await saveConfig({ remote: { ...S.config.remote, web } });
+  setTimeout(webRefresh, 500);
+}
+$('btnWebRemote').onclick = () => { $('webModal').hidden = false; webRefresh(); };
+$('webClose').onclick = () => { $('webModal').hidden = true; };
+$('webOn').onchange = webSave;
+$('webPort').onchange = webSave;
+$('webPin').onchange = webSave;
+$('webPin').oninput = () => { $('webPin').value = $('webPin').value.replace(/\D/g, '').slice(0, 8); };
+webRefresh();
+setInterval(() => { if (!$('webModal').hidden) webRefresh(); }, 2000);
+$('webModal').addEventListener('mousedown', e => { if (e.target.id === 'webModal') $('webModal').hidden = true; });

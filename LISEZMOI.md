@@ -1,10 +1,10 @@
-# Point Vidéo 3.0.0
+# Point Vidéo 3.1.0
 
 Lecteur vidéo de régie pour conférences et concerts, sous Windows et Mac.
 
 ## Installation (Windows)
 
-1. Lancer **Installer Point Video 3.0.0.exe**. Si Windows affiche « Windows a protégé votre ordinateur » (le logiciel n'est pas signé numériquement), cliquer sur « Informations complémentaires » puis « Exécuter quand même ».
+1. Lancer **Installer Point Video 3.1.0.exe**. Si Windows affiche « Windows a protégé votre ordinateur » (le logiciel n'est pas signé numériquement), cliquer sur « Informations complémentaires » puis « Exécuter quand même ».
 2. L'installation ne demande pas de droits administrateur. Elle crée un raccourci sur le Bureau et dans le menu Démarrer, et associe les fichiers de show `.pvshow`.
 3. L'installateur demande d'abord sa langue (français ou anglais).
 4. Pour désinstaller : Paramètres Windows > Applications, ou « Désinstaller Point Vidéo » dans le menu Démarrer.
@@ -12,7 +12,7 @@ Lecteur vidéo de régie pour conférences et concerts, sous Windows et Mac.
 ## Sur Mac
 
 - Deux versions : **Apple Silicon** (Mac M1, M2, M3, M4…) et **Intel**. Pour savoir laquelle prendre : menu Pomme > À propos de ce Mac (ligne « Puce » = Apple Silicon, « Processeur Intel » = Intel).
-- Dézipper, puis glisser **Point Vidéo** dans le dossier Applications. Depuis la version 3.0.0, l'appli s'appelle « Point Video.app » sur le disque (le Finder et le Dock affichent « Point Vidéo ») : mettre l'ancienne « Point Vidéo » à la corbeille, les réglages sont conservés.
+- Dézipper, puis glisser **Point Vidéo** dans le dossier Applications. Depuis la version 3.1.0, l'appli s'appelle « Point Video.app » sur le disque (le Finder et le Dock affichent « Point Vidéo ») : mettre l'ancienne « Point Vidéo » à la corbeille, les réglages sont conservés.
 - Premier lancement : le logiciel n'est pas signé par Apple, macOS le bloque une première fois. Ouvrir Réglages Système > Confidentialité et sécurité, puis « Ouvrir quand même » en bas de la page (sur les anciens macOS : clic droit sur l'app > Ouvrir). Ensuite il s'ouvre normalement.
 - **Retour Master** : macOS demande l'autorisation « Enregistrement de l'écran » pour afficher la vidéo des sorties dans la fenêtre principale. L'accepter puis relancer Point Vidéo.
 - **Réseau local** : accepter la demande d'accès au réseau local (ATEM, OSC, HTTP, PC de secours).
@@ -105,6 +105,18 @@ L'écran où se trouve la fenêtre de régie ne peut pas servir de projecteur (l
 La vidéo n'est décodée **qu'une seule fois** et une seule fenêtre couvre tous les projecteurs : ils restent parfaitement synchronisés, même dans les zones de recouvrement.
 
 **Écrans** : les projecteurs doivent être à la même fréquence et à la même échelle d'affichage (100 %) dans Windows ; sur Mac, « Les écrans disposent d'espaces distincts » doit être désactivé (Réglages Système > Bureau et Dock). Point Vidéo le vérifie et l'affiche en haut des réglages du mapping, avec un bouton pour corriger (fréquence : changée directement, retour automatique au bout de 12 s si l'image disparaît ; échelle : ouvre les paramètres d'affichage de Windows ; Mac : change l'option après confirmation, à prendre en compte en fermant la session). Un boîtier comme le Datapath Fx4 ou NVIDIA Mosaic / AMD Eyefinity fonctionne aussi : Point Vidéo voit alors un seul grand écran.
+
+## Télécommande sur téléphone ou tablette
+
+Un téléphone ou une tablette sur le même Wi-Fi pilote Point Vidéo depuis son navigateur, sans application à installer.
+
+1. Bouton **TÉLÉCOMMANDE** en bas de la fenêtre, puis **Activer la télécommande (téléphone / tablette)**.
+2. Sur le téléphone, scanner le **QR code** avec l'appareil photo, ou ouvrir l'adresse affichée (port 8080 par défaut).
+3. Astuce : « Ajouter à l'écran d'accueil » en fait une vraie appli plein écran.
+
+Trois pages : **Lecteur** (GO, pause, noir, coupe, cue à l'antenne avec temps restant et barre pour aller à un endroit du cue, cue suivant, notes en gros), **Cues** (liste par parties ou pads : toucher un cue le prépare pour le prochain GO, ▶ le lance tout de suite) et **Réglages** (volume général, mode live, mire, fond). Le bouton devient vert quand la télécommande est active et indique le nombre d'appareils connectés.
+
+> **Sécurité :** la télécommande n'est accessible que depuis le réseau local. Sur un réseau partagé (public, festival), mettre un **code PIN**. En mode live, elle respecte le verrou ; quitter le mode live depuis le téléphone demande une confirmation.
 
 ## Mirabox N4 Pro / Companion
 

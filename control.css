@@ -499,3 +499,15 @@ body.mapping .no-map { display: none !important; }
 #pvVideo::-webkit-media-controls-volume-slider,
 #pvVideo::-webkit-media-controls-volume-control-container,
 #pvVideo::-webkit-media-controls-volume-control-hover-background { display: none !important; }
+
+/* Télécommande sur téléphone / tablette */
+#transport button.webRemote, button.webRemote { height: auto; min-width: 0; padding: 3px 10px; font: 600 12px "Barlow Semi Condensed", sans-serif; letter-spacing: .04em; text-transform: uppercase; color: var(--dim); }
+button.webRemote.on { background: #1f7a45; border-color: #2dbe6c; color: #fff; }
+.webBox { display: grid; gap: 12px; padding-top: 6px; }
+.webRow { display: flex; gap: 18px; flex-wrap: wrap; }
+.webRow input.pin { width: 9ch; letter-spacing: .15em; }
+.webLive { display: flex; gap: 18px; align-items: center; background: var(--surface2, rgba(255,255,255,.04)); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.webLive img { width: 180px; height: 180px; border-radius: 8px; background: #fff; image-rendering: pixelated; flex: none; }
+.webUrl { font: 600 20px "Barlow Semi Condensed", sans-serif; margin: 4px 0 8px; user-select: text; }
+.webUrlLab { color: var(--dim); font-size: 13px; }
+.webClients { font-size: 13px; color: var(--text); }

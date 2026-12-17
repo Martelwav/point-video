@@ -1,10 +1,10 @@
-# Point Vidéo 3.0.0
+# Point Vidéo 3.1.0
 
 Video playback for conferences and concerts, on Windows and Mac.
 
 ## Installation (Windows)
 
-1. Run **Installer Point Video 3.0.0.exe**. If Windows shows “Windows protected your PC” (the software is not digitally signed), click “More info” then “Run anyway”.
+1. Run **Installer Point Video 3.1.0.exe**. If Windows shows “Windows protected your PC” (the software is not digitally signed), click “More info” then “Run anyway”.
 2. Installation does not need administrator rights. It creates a shortcut on the Desktop and in the Start menu, and associates `.pvshow` show files.
 3. The installer first asks for its language (French or English).
 4. To uninstall: Windows Settings > Apps, or “Uninstall Point Vidéo” in the Start menu.
@@ -12,7 +12,7 @@ Video playback for conferences and concerts, on Windows and Mac.
 ## On Mac
 
 - Two versions: **Apple Silicon** (M1, M2, M3, M4… Macs) and **Intel**. To know which one: Apple menu > About This Mac (“Chip” line = Apple Silicon, “Processor … Intel” = Intel).
-- Unzip, then drag **Point Vidéo** into the Applications folder. Since version 3.0.0 the app is called “Point Video.app” on disk (Finder and Dock show “Point Vidéo”): move the old “Point Vidéo” to the Trash, settings are kept.
+- Unzip, then drag **Point Vidéo** into the Applications folder. Since version 3.1.0 the app is called “Point Video.app” on disk (Finder and Dock show “Point Vidéo”): move the old “Point Vidéo” to the Trash, settings are kept.
 - First launch: the software is not signed by Apple, so macOS blocks it once. Open System Settings > Privacy & Security, then “Open Anyway” at the bottom of the page (on older macOS: right-click the app > Open). After that it opens normally.
 - **Master monitor**: macOS asks for “Screen Recording” permission to show the outputs' video in the main window. Allow it, then restart Point Vidéo.
 - **Local network**: accept the local network access request (ATEM, OSC, HTTP, backup PC).
@@ -106,6 +106,18 @@ The screen showing the control window can't be used as a projector (the mapping 
 The video is decoded **only once** and a single window covers all projectors: they stay perfectly in sync, even in the overlaps.
 
 **Screens**: projectors must use the same refresh rate and the same display scale (100%) in Windows; on Mac, “Displays have separate Spaces” must be off (System Settings > Desktop & Dock). Point Vidéo checks this and shows it at the top of the mapping settings, with a button to fix it.
+
+## Phone or tablet remote
+
+A phone or tablet on the same Wi-Fi controls Point Vidéo from its browser, with no app to install.
+
+1. **REMOTE** button at the bottom of the window, then **Enable the remote (phone / tablet)**.
+2. On the phone, scan the **QR code** with the camera, or open the address shown (port 8080 by default).
+3. Tip: “Add to Home Screen” turns it into a full-screen app.
+
+Three pages: **Player** (GO, pause, black, cut, cue on air with time left and a bar to jump within the cue, next cue, notes in large type), **Cues** (list by parts or pads: tap a cue to make it the next GO, ▶ plays it right away) and **Settings** (master volume, live mode, test pattern, background). The button turns green when the remote is on and shows how many devices are connected.
+
+> **Security:** the remote is only reachable from the local network. On a shared network (public, festival), set a **PIN code**. In live mode it respects the lock; leaving live mode from the phone asks for confirmation.
 
 ## Mirabox N4 Pro / Companion
 

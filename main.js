@@ -331,7 +331,9 @@ function sanitizeConfig() {
   const r = config.remote || {};
   const keys = {};
   for (const a of ['prev', 'next', 'go', T('pause'), 'stop']) if (r.keys && typeof r.keys[a] === 'string' && r.keys[a]) keys[a] = r.keys[a].slice(0, 40);
-  config.remote = { keys, http: !!r.http, port: Math.max(1024, Math.min(65535, Number(r.port) || 7333)) };
+  const w = r.web || {};
+  config.remote = { keys, http: !!r.http, port: Math.max(1024, Math.min(65535, Number(r.port) || 7333)),
+    web: { on: !!w.on, port: Math.max(1024, Math.min(65535, Number(w.port) || 8080)), pin: String(w.pin || '').replace(/\D/g, '').slice(0, 8) } };
   const a = config.atem || {};
   config.atem = { enabled: !!a.enabled, ip: String(a.ip || '').trim().slice(0, 64), me: Math.max(0, Math.min(3, Number(a.me) || 0)) };
   config.uiMode = config.uiMode === 'simple' ? 'simple' : 'advanced';
@@ -1014,6 +1016,7 @@ function applyRemote() {
   failedKeys = [];
   const r = simple() ? { keys: {}, http: false, port: config.remote.port } : config.remote;
   applyOsc();
+  applyWebRemote();
   try { globalShortcut.register('CommandOrControl+Shift+F12', toggleMappingWindow); } catch {}
   for (const [action, acc] of Object.entries(r.keys)) {
     try { if (!globalShortcut.register(acc, () => remote(action))) failedKeys.push(acc); }
@@ -1044,6 +1047,84 @@ function localIp() {
   }
   return '127.0.0.1';
 }
+/* ---------- Télécommande sur téléphone / tablette (page web, même réseau Wi-Fi) ---------- */
+// Serveur séparé de celui de Companion : port 8080 par défaut, code PIN possible, page mobile servie par Point Vidéo.
+let webServer = null, webState = { port: 0, error: null };
+const webClients = new Map();          // adresse -> { seen, ua }
+const webFails = new Map();            // adresse -> { n, until } : trop de codes PIN faux = pause d'une minute
+const WEB_ACTIONS = new Set(['go', 'pause', 'stop', 'cut', 'next', 'prev', 'cue', 'select', 'seek', 'seekpct', 'volume', 'live', 'test', 'bg']);
+function webClientsList() {
+  const now = Date.now(), out = [];
+  for (const [ip, c] of webClients) { if (now - c.seen > 6000) webClients.delete(ip); else out.push({ ip, device: c.ua }); }
+  return out;
+}
+function uaName(ua) {
+  ua = String(ua || '');
+  return /iPad/.test(ua) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? (/Mobile/.test(ua) ? T('Android (téléphone)') : T('Android (tablette)'))
+    : /Macintosh/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : T('Navigateur');
+}
+function applyWebRemote() {
+  const w = config.remote.web;
+  setTimeout(sendWebStatus, 400);
+  if (webServer && (!w.on || webState.port !== w.port)) { webServer.close(); webServer = null; webClients.clear(); }
+  if (!w.on || webServer) return;
+  webState = { port: w.port, error: null };
+  webServer = http.createServer((req, res) => {
+    const u = new URL(req.url || '/', 'http://x');
+    const ip = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+    // Réseau local uniquement (Wi-Fi de la salle, réseau de régie) : rien depuis Internet
+    if (!/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd]|fe80:)/i.test(ip)) { res.writeHead(403); res.end(); return; }
+    const send = (code, type, body) => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(body); };
+    const json = (code, o) => send(code, 'application/json; charset=utf-8', JSON.stringify(o));
+    if (u.pathname === '/' || u.pathname === '/index.html') {
+      fs.readFile(path.join(__dirname, 'remote.html'), (err, buf) => err ? send(500, 'text/plain', 'remote.html') : send(200, 'text/html; charset=utf-8', buf));
+      return;
+    }
+    if (u.pathname === '/manifest.json') {
+      json(200, { name: 'Point Vidéo', short_name: 'Point Vidéo', start_url: '/', display: 'standalone', background_color: '#0e1013', theme_color: '#0e1013', icons: [{ src: '/icon.png', sizes: '256x256', type: 'image/png' }] });
+      return;
+    }
+    if (u.pathname === '/icon.png') { fs.readFile(path.join(__dirname, 'assets', 'icon.png'), (err, buf) => err ? send(404, 'text/plain', '') : send(200, 'image/png', buf)); return; }
+    if (!u.pathname.startsWith('/api/')) { send(404, 'text/plain; charset=utf-8', 'Point Vidéo'); return; }
+    // code PIN
+    const f = webFails.get(ip);
+    if (f && f.until > Date.now()) { json(429, { error: 'wait' }); return; }
+    const pin = config.remote.web.pin;
+    if (pin && u.searchParams.get('pin') !== pin) {
+      const n = (f ? f.n : 0) + 1;
+      webFails.set(ip, { n: n >= 8 ? 0 : n, until: n >= 8 ? Date.now() + 60000 : 0 });
+      json(401, { error: 'pin' }); return;
+    }
+    webFails.delete(ip);
+    webClients.set(ip, { seen: Date.now(), ua: uaName(req.headers['user-agent']) });
+    if (u.pathname === '/api/state') { json(200, { ...remoteStateCache, lang: config.lang === 'en' ? 'en' : 'fr', version: app.getVersion() }); return; }
+    if (u.pathname === '/api/cmd') {
+      const action = u.searchParams.get('action'), raw = u.searchParams.get('arg');
+      if (!WEB_ACTIONS.has(action)) { json(400, { error: 'action' }); return; }
+      let arg = raw;
+      if (['cue', 'select', 'seek', 'seekpct'].includes(action)) { arg = Number(raw); if (!Number.isFinite(arg)) { json(400, { error: 'arg' }); return; } }
+      if (action === 'volume') { if (!/^[+-]?\d+(\.\d+)?$/.test(String(raw))) { json(400, { error: 'arg' }); return; } arg = /^[+-]/.test(raw) ? raw : Number(raw); }
+      if (['live', 'test', 'bg'].includes(action) && !['on', 'off', 'toggle'].includes(raw)) { json(400, { error: 'arg' }); return; }
+      remote(action, arg);
+      json(200, { ok: true }); return;
+    }
+    json(404, { error: 'api' });
+  });
+  webServer.on('error', e => { webState.error = e.code === 'EADDRINUSE' ? L`le port ${w.port} est déjà utilisé` : e.message; webServer = null; sendWebStatus(); });
+  webServer.listen(w.port, '0.0.0.0');
+}
+async function webStatus() {
+  const w = config.remote.web, ip = localIp(), url = `http://${ip}:${w.port}`;
+  let qr = '';
+  if (w.on && !webState.error) { try { qr = await require('qrcode').toDataURL(url, { margin: 1, width: 220, color: { dark: '#000000', light: '#ffffff' } }); } catch {} }
+  const others = [];
+  for (const list of Object.values(os.networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4' && !a.internal && a.address !== ip) others.push(`http://${a.address}:${w.port}`);
+  return { on: !!(w.on && webServer), wanted: w.on, port: w.port, pin: w.pin, ip, url, others, qr, error: webState.error, clients: webClientsList() };
+}
+async function sendWebStatus() { send(controlWin, 'status', { type: 'web-remote', ...(await webStatus()) }); }
+ipcMain.handle('web-remote-status', () => webStatus());
+setInterval(() => { if (webServer) { const n = webClientsList().length; if (n !== webState.lastN) { webState.lastN = n; sendWebStatus(); } } }, 2000);
+
 ipcMain.handle('remote-status', () => ({ failed: failedKeys, httpError: httpState.error, ip: localIp(), http: !!httpServer,
   osc: !!oscSock, oscError: oscState.error }));
 

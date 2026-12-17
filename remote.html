@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0e1013">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Point Vidéo">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icon.png">
+<title>Point Vidéo — Télécommande</title>
+<style>
+  :root {
+    --bg: #0e1013; --panel: #171a1f; --panel2: #1f232a; --line: #2b3038; --txt: #e9ecf1; --dim: #8b93a1;
+    --red: #e2433f; --green: #2dbe6c; --orange: #f08a24; --blue: #4c8dff;
+    --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--txt); font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+  header { padding: calc(var(--safe-t) + 10px) 14px 10px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
+  header .t { font-weight: 700; letter-spacing: .02em; }
+  header .show { color: var(--dim); font-size: 13px; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green); flex: none; }
+  .dot.off { background: var(--red); }
+  .badge { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px; background: var(--panel2); color: var(--dim); }
+  .badge.live { background: var(--red); color: #fff; }
+  main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px 12px 18px; }
+  nav { display: flex; border-top: 1px solid var(--line); background: var(--panel); padding-bottom: var(--safe-b); }
+  nav button { flex: 1; background: none; border: 0; color: var(--dim); font: inherit; font-size: 14px; font-weight: 600; padding: 13px 0; }
+  nav button.on { color: var(--txt); box-shadow: inset 0 3px 0 var(--blue); }
+  .page[hidden] { display: none !important; }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; position: relative; overflow: hidden; }
+  .card .lab { font-size: 12px; color: var(--dim); font-weight: 600; letter-spacing: .03em; }
+  .card .name { font-size: 20px; font-weight: 700; margin-top: 2px; word-break: break-word; }
+  .card .stripe { position: absolute; left: 0; top: 0; bottom: 0; width: 5px; }
+  .onair.playing { border-color: var(--red); }
+  .onair.paused { border-color: var(--orange); }
+  .time { display: flex; align-items: baseline; justify-content: space-between; margin-top: 6px; }
+  .rem { font-size: 46px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  .rem.warn { color: var(--orange); }
+  .el { color: var(--dim); font-variant-numeric: tabular-nums; font-size: 14px; text-align: right; }
+  .bar { position: relative; height: 34px; margin-top: 8px; border-radius: 8px; background: var(--panel2); overflow: hidden; touch-action: none; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--red); opacity: .85; }
+  .bar.paused i { background: var(--orange); }
+  .bar b { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; display: none; }
+  .bar span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 12px; color: #fff; text-shadow: 0 1px 2px #000; pointer-events: none; }
+  .bar.locked { opacity: .6; }
+  .note { margin-top: 8px; font-size: 22px; font-weight: 700; color: #ffd166; word-break: break-word; }
+  .next .name { font-size: 22px; }
+
+  .go { width: 100%; height: 120px; border: 0; border-radius: 16px; background: var(--green); color: #04140a; font-size: 44px; font-weight: 900; letter-spacing: .05em; margin: 4px 0 10px; }
+  .go:active { filter: brightness(1.25); transform: scale(.99); }
+  .row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+  .row.two { grid-template-columns: 1fr 1fr; }
+  .btn { height: 64px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); color: var(--txt); font: inherit; font-weight: 700; font-size: 16px; }
+  .btn:active { background: #2a3039; }
+  .btn.black { background: #000; }
+  .btn.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .btn.red { background: var(--red); border-color: var(--red); color: #fff; }
+  .btn:disabled { opacity: .35; }
+
+  .seg { display: flex; gap: 6px; margin-bottom: 10px; }
+  .seg button { flex: 1; height: 38px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--dim); font: inherit; font-weight: 600; }
+  .seg button.on { background: var(--panel2); color: var(--txt); border-color: #4a5260; }
+  .sec { color: var(--dim); font-size: 12px; font-weight: 700; letter-spacing: .04em; margin: 14px 2px 6px; }
+  .cue { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0 0 0 12px; margin-bottom: 6px; min-height: 56px; position: relative; overflow: hidden; }
+  .cue .n { width: 26px; color: var(--dim); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .cue .tx { flex: 1; min-width: 0; padding: 8px 0; }
+  .cue .tx div { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cue .tx small { display: block; color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cue .play { width: 58px; align-self: stretch; border: 0; border-left: 1px solid var(--line); background: var(--panel2); color: var(--txt); font-size: 20px; }
+  .cue.next { border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+  .cue.playing { border-color: var(--red); background: #2a1514; }
+  .cue .stripe { position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
+  .pads { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+  .pad { min-height: 86px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); color: var(--txt); font: inherit; font-weight: 700; padding: 8px; text-align: left; position: relative; overflow: hidden; }
+  .pad small { display: block; color: var(--dim); font-weight: 600; font-size: 12px; }
+  .pad.playing { border-color: var(--red); background: #3a1716; }
+  .pad.next { box-shadow: inset 0 0 0 2px var(--green); }
+  .pad .stripe { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; }
+
+  .vol { display: flex; align-items: center; gap: 10px; }
+  .vol input { flex: 1; height: 44px; accent-color: var(--blue); }
+  .vol b { width: 56px; text-align: right; font-variant-numeric: tabular-nums; }
+  .hint { color: var(--dim); font-size: 13px; margin: 6px 2px 0; }
+  .empty { color: var(--dim); text-align: center; padding: 30px 10px; }
+
+  #pinBox { position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; z-index: 10; }
+  #pinBox[hidden], #lost[hidden] { display: none; }
+  #pinBox input { font-size: 32px; width: 200px; text-align: center; letter-spacing: .3em; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--txt); }
+  #pinBox .err { color: var(--red); min-height: 20px; }
+  #lost { position: fixed; left: 12px; right: 12px; top: calc(var(--safe-t) + 54px); background: var(--red); color: #fff; padding: 10px 12px; border-radius: 10px; font-weight: 600; z-index: 5; }
+  #toast { position: fixed; left: 50%; bottom: calc(var(--safe-b) + 70px); transform: translateX(-50%); background: #000; border: 1px solid var(--line); color: var(--txt); padding: 9px 14px; border-radius: 10px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 6; max-width: 90vw; text-align: center; }
+  #toast.on { opacity: 1; }
+  @media (min-width: 700px) { main { max-width: 760px; width: 100%; margin: 0 auto; } }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span>
+  <span class="t">Point Vidéo</span>
+  <span class="show" id="show"></span>
+  <span class="badge" id="live">EDIT</span>
+</header>
+<div id="lost" hidden data-t="Connexion perdue avec Point Vidéo…">Connexion perdue avec Point Vidéo…</div>
+
+<main>
+  <section class="page" id="pPlay">
+    <div class="card onair" id="onair">
+      <div class="stripe" id="oaStripe"></div>
+      <div class="lab" id="oaLab" data-t="À L'ANTENNE">À L'ANTENNE</div>
+      <div class="name" id="oaName">—</div>
+      <div class="time"><div class="rem" id="oaRem">--:--</div><div class="el" id="oaEl"></div></div>
+      <div class="bar" id="bar"><i id="barFill"></i><b id="barMark"></b><span id="barTxt"></span></div>
+      <div class="note" id="oaNote" hidden></div>
+    </div>
+    <button class="go" id="go">GO</button>
+    <div class="card next">
+      <div class="stripe" id="nxStripe"></div>
+      <div class="lab" data-t="ENSUITE">ENSUITE</div>
+      <div class="name" id="nxName">—</div>
+      <div class="note" id="nxNote" hidden></div>
+    </div>
+    <div class="row">
+      <button class="btn" id="prev">◀</button>
+      <button class="btn" id="pause" data-t="Pause">Pause</button>
+      <button class="btn black" id="stop" data-t="Noir">Noir</button>
+      <button class="btn" id="next">▶</button>
+    </div>
+    <div class="row two">
+      <button class="btn" id="cut" data-t="Coupe">Coupe</button>
+      <button class="btn" id="back10" data-t="−10 s">−10 s</button>
+    </div>
+  </section>
+
+  <section class="page" id="pCues" hidden>
+    <div class="seg"><button id="vList" class="on" data-t="Liste">Liste</button><button id="vPads" data-t="Pads">Pads</button></div>
+    <div id="cueList"></div>
+    <p class="hint" data-t="Toucher un cue le prépare pour le prochain GO. ▶ le lance tout de suite.">Toucher un cue le prépare pour le prochain GO. ▶ le lance tout de suite.</p>
+  </section>
+
+  <section class="page" id="pSet" hidden>
+    <div class="card">
+      <div class="lab" data-t="VOLUME GÉNÉRAL">VOLUME GÉNÉRAL</div>
+      <div class="vol"><button class="btn" id="volDn" style="width:56px">−</button><input type="range" id="vol" min="0" max="100" step="1"><button class="btn" id="volUp" style="width:56px">+</button><b id="volV"></b></div>
+    </div>
+    <div class="row two">
+      <button class="btn" id="liveBtn" data-t="Mode live">Mode live</button>
+      <button class="btn" id="cutBtn2" data-t="Coupe au noir">Coupe au noir</button>
+    </div>
+    <div class="row two">
+      <button class="btn" id="testBtn" data-t="Mire">Mire</button>
+      <button class="btn" id="bgBtn" data-t="Fond">Fond</button>
+    </div>
+    <p class="hint" id="setHint"></p>
+    <p class="hint" data-t="Astuce : « Ajouter à l'écran d'accueil » dans le navigateur en fait une vraie appli plein écran.">Astuce : « Ajouter à l'écran d'accueil » dans le navigateur en fait une vraie appli plein écran.</p>
+  </section>
+</main>
+
+<nav>
+  <button class="on" data-p="pPlay" data-t="Lecteur">Lecteur</button>
+  <button data-p="pCues" data-t="Cues">Cues</button>
+  <button data-p="pSet" data-t="Réglages">Réglages</button>
+</nav>
+
+<div id="pinBox" hidden>
+  <div style="font-weight:700;font-size:20px">Point Vidéo</div>
+  <div data-t="Code PIN de la télécommande">Code PIN de la télécommande</div>
+  <input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off">
+  <button class="btn" id="pinOk" style="width:200px" data-t="Valider">Valider</button>
+  <div class="err" id="pinErr"></div>
+</div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const EN = {
+  "Connexion perdue avec Point Vidéo…": "Connection to Point Vidéo lost…", "À L'ANTENNE": "ON AIR", "EN PAUSE": "PAUSED", "TERMINÉ": "ENDED",
+  "ENSUITE": "NEXT", "Pause": "Pause", "Reprendre": "Resume", "Noir": "Black", "Coupe": "Cut", "−10 s": "−10 s", "Liste": "List", "Pads": "Pads",
+  "Toucher un cue le prépare pour le prochain GO. ▶ le lance tout de suite.": "Tap a cue to make it the next GO. ▶ plays it right away.",
+  "VOLUME GÉNÉRAL": "MASTER VOLUME", "Mode live": "Live mode", "Coupe au noir": "Cut to black", "Mire": "Test pattern", "Fond": "Background",
+  "Astuce : « Ajouter à l'écran d'accueil » dans le navigateur en fait une vraie appli plein écran.": "Tip: “Add to Home Screen” in the browser turns it into a full-screen app.",
+  "Lecteur": "Player", "Cues": "Cues", "Réglages": "Settings", "Code PIN de la télécommande": "Remote PIN code", "Valider": "OK",
+  "Code PIN incorrect": "Wrong PIN code", "Trop d'essais : patienter une minute": "Too many attempts: wait a minute",
+  "Rien à l'antenne": "Nothing on air", "Aucun cue": "No cues", "boucle": "loop",
+  "Quitter le mode live ? Les modifications redeviennent possibles sur la régie.": "Leave live mode? Editing becomes possible again on the control computer.",
+  "Mode live : la mire et le fond sont bloqués, et on ne peut pas avancer dans un cue.": "Live mode: test pattern and background are locked, and you can't move within a cue.",
+  "Avancer dans le cue : impossible en mode live": "Moving within the cue: not possible in live mode", "Toucher la barre pour aller à un endroit du cue": "Tap the bar to jump within the cue",
+  "Envoyé": "Sent", "Pas de réponse de Point Vidéo": "No answer from Point Vidéo", "LIVE": "LIVE", "EDIT": "EDIT"
+};
+let lang = 'fr';
+const T = s => (lang === 'en' && EN[s]) || s;
+function translate() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll('[data-t]').forEach(e => { e.textContent = T(e.dataset.t); });
+}
+const tc = s => {
+  if (s == null || !isFinite(s)) return '--:--';
+  s = Math.max(0, Math.floor(s));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
+};
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let pin = ''; try { pin = localStorage.getItem('pvPin') || ''; } catch {}
+let S = null, lastOk = 0, view = 'list', toastT = 0, listSig = '';
+
+function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 1600); }
+async function api(path) {
+  const r = await fetch(path + (path.includes('?') ? '&' : '?') + 'pin=' + encodeURIComponent(pin), { cache: 'no-store' });
+  if (r.status === 401) { showPin(T('Code PIN incorrect')); throw new Error('pin'); }
+  if (r.status === 429) { showPin(T("Trop d'essais : patienter une minute")); throw new Error('wait'); }
+  return r.json();
+}
+function showPin(err) { $('pinBox').hidden = false; $('pinErr').textContent = pin ? err : ''; setTimeout(() => $('pin').focus(), 50); }
+$('pinOk').onclick = () => { pin = $('pin').value.replace(/\D/g, ''); try { localStorage.setItem('pvPin', pin); } catch {} $('pinBox').hidden = true; poll(); };
+$('pin').addEventListener('keydown', e => { if (e.key === 'Enter') $('pinOk').click(); });
+
+async function cmd(action, arg) {
+  try { if (navigator.vibrate) navigator.vibrate(12); } catch {}
+  try { await api('/api/cmd?action=' + action + (arg !== undefined ? '&arg=' + encodeURIComponent(arg) : '')); setTimeout(poll, 80); }
+  catch (e) { if (e.message !== 'pin' && e.message !== 'wait') toast(T('Pas de réponse de Point Vidéo')); }
+}
+
+let busy = false;
+async function poll() {
+  if (busy || !$('pinBox').hidden) return;
+  busy = true;
+  try { S = await api('/api/state'); lastOk = Date.now(); if (S.lang && S.lang !== lang) { lang = S.lang; translate(); listSig = ''; } render(); }
+  catch {}
+  finally { busy = false; }
+  const lost = Date.now() - lastOk > 2500 && $('pinBox').hidden;
+  $('lost').hidden = !lost; $('dot').classList.toggle('off', lost);
+}
+setInterval(poll, 300);
+
+function render() {
+  if (!S) return;
+  const p = S.program, nx = S.next;
+  $('show').textContent = S.show || '';
+  $('live').textContent = S.live ? T('LIVE') : T('EDIT'); $('live').classList.toggle('live', !!S.live);
+  // à l'antenne
+  $('onair').className = 'card onair ' + (p ? p.state : '');
+  $('oaLab').textContent = !p ? T("À L'ANTENNE") : p.state === 'paused' ? T('EN PAUSE') : p.state === 'held' ? T('TERMINÉ') : T("À L'ANTENNE");
+  $('oaName').textContent = p ? p.num + '. ' + p.name : T("Rien à l'antenne");
+  $('oaStripe').style.background = p && p.color ? p.color : 'transparent';
+  const rem = p ? (p.remaining != null ? '-' + tc(p.remaining) : p.loop ? '∞' : tc(p.time)) : '--:--';
+  $('oaRem').textContent = rem;
+  $('oaRem').classList.toggle('warn', !!(p && p.remaining != null && p.remaining <= 10 && p.state === 'playing'));
+  $('oaEl').innerHTML = p ? esc(tc(p.time)) + (p.duration ? ' / ' + esc(tc(p.duration)) : '') + (p.loop ? '<br>' + esc(T('boucle')) : '') : '';
+  $('barFill').style.width = (p ? Math.max(0, Math.min(100, p.progress || 0)) : 0) + '%';
+  $('bar').classList.toggle('paused', !!(p && p.state === 'paused'));
+  $('bar').classList.toggle('locked', !!S.live);
+  $('barTxt').textContent = !p || !p.duration ? '' : S.live ? T('Avancer dans le cue : impossible en mode live') : T('Toucher la barre pour aller à un endroit du cue');
+  $('oaNote').hidden = !(p && p.note); $('oaNote').textContent = p && p.note || '';
+  // ensuite
+  $('nxName').textContent = nx ? nx.num + '. ' + nx.name : '—';
+  $('nxStripe').style.background = nx && nx.color ? nx.color : 'transparent';
+  $('nxNote').hidden = !(nx && nx.note); $('nxNote').textContent = nx && nx.note || '';
+  $('pause').textContent = p && p.state === 'paused' ? T('Reprendre') : T('Pause');
+  $('back10').disabled = !!S.live || !p || !p.duration;
+  // réglages
+  if (document.activeElement !== $('vol') && !volDrag) $('vol').value = Math.round(S.volume ?? 0);
+  $('volV').textContent = Math.round(volDrag ? +$('vol').value : (S.volume ?? 0)) + ' %';
+  $('liveBtn').classList.toggle('red', !!S.live);
+  $('testBtn').classList.toggle('on', !!S.test); $('bgBtn').classList.toggle('on', !!S.bg);
+  $('testBtn').disabled = $('bgBtn').disabled = !S.editable;
+  $('setHint').textContent = S.live ? T('Mode live : la mire et le fond sont bloqués, et on ne peut pas avancer dans un cue.') : '';
+  renderCues();
+}
+function renderCues() {
+  const cues = S.cues || [], nxNum = S.next ? S.next.num : -1;
+  const sig = view + '|' + nxNum + '|' + cues.map(c => c.num + c.name + c.color + c.playing + c.section + (c.note || '')).join('/');
+  if (sig === listSig) return;
+  listSig = sig;
+  if (!cues.length) { $('cueList').innerHTML = `<div class="empty">${esc(T('Aucun cue'))}</div>`; return; }
+  if (view === 'pads') {
+    $('cueList').innerHTML = '<div class="pads">' + cues.map(c => `<button class="pad${c.playing ? ' playing' : ''}${c.num === nxNum ? ' next' : ''}" data-go="${c.num}"><small>${c.num}${c.dur ? ' · ' + esc(tc(c.dur)) : ''}</small>${esc(c.name)}<span class="stripe" style="background:${esc(c.color || 'transparent')}"></span></button>`).join('') + '</div>';
+    return;
+  }
+  let sec = null, h = '';
+  for (const c of cues) {
+    if (c.section !== sec) { sec = c.section; if (sec) h += `<div class="sec">${esc(sec)}</div>`; }
+    h += `<div class="cue${c.playing ? ' playing' : ''}${c.num === nxNum ? ' next' : ''}" data-sel="${c.num}"><span class="stripe" style="background:${esc(c.color || 'transparent')}"></span><span class="n">${c.num}</span><div class="tx"><div>${esc(c.name)}</div>${c.note || c.dur ? `<small>${c.dur ? esc(tc(c.dur)) : ''}${c.note && c.dur ? ' · ' : ''}${esc(c.note || '')}</small>` : ''}</div><button class="play" data-go="${c.num}">▶</button></div>`;
+  }
+  $('cueList').innerHTML = h;
+}
+$('cueList').addEventListener('click', e => {
+  const g = e.target.closest('[data-go]'); if (g) { cmd('cue', g.dataset.go); return; }
+  const s = e.target.closest('[data-sel]'); if (s) cmd('select', s.dataset.sel);
+});
+$('vList').onclick = () => { view = 'list'; $('vList').classList.add('on'); $('vPads').classList.remove('on'); listSig = ''; render(); };
+$('vPads').onclick = () => { view = 'pads'; $('vPads').classList.add('on'); $('vList').classList.remove('on'); listSig = ''; render(); };
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.page').forEach(pg => { pg.hidden = pg.id !== b.dataset.p; });
+  $('main') && 0; document.querySelector('main').scrollTop = 0;
+});
+$('go').onclick = () => cmd('go');
+$('pause').onclick = () => cmd('pause');
+$('stop').onclick = () => cmd('stop');
+$('cut').onclick = () => cmd('cut');
+$('cutBtn2').onclick = () => cmd('cut');
+$('prev').onclick = () => cmd('prev');
+$('next').onclick = () => cmd('next');
+$('back10').onclick = () => cmd('seek', -10);
+$('testBtn').onclick = () => cmd('test', 'toggle');
+$('bgBtn').onclick = () => cmd('bg', 'toggle');
+$('liveBtn').onclick = () => {
+  if (S && S.live) { if (confirm(T('Quitter le mode live ? Les modifications redeviennent possibles sur la régie.'))) cmd('live', 'off'); }
+  else cmd('live', 'on');
+};
+let volDrag = false, volT = 0;
+$('vol').addEventListener('input', () => { volDrag = true; $('volV').textContent = $('vol').value + ' %'; clearTimeout(volT); volT = setTimeout(() => cmd('volume', $('vol').value), 60); });
+$('vol').addEventListener('change', () => { cmd('volume', $('vol').value); setTimeout(() => { volDrag = false; }, 400); });
+$('volDn').onclick = () => cmd('volume', '-5');
+$('volUp').onclick = () => cmd('volume', '+5');
+
+// barre : toucher / glisser pour choisir l'endroit, relâcher pour y aller
+const bar = $('bar');
+let barPct = null;
+const barAt = e => { const r = bar.getBoundingClientRect(); return Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100)); };
+bar.addEventListener('pointerdown', e => {
+  if (!S || S.live || !S.program || !S.program.duration) { if (S && S.live) toast(T('Avancer dans le cue : impossible en mode live')); return; }
+  bar.setPointerCapture(e.pointerId); barPct = barAt(e); showMark();
+});
+bar.addEventListener('pointermove', e => { if (barPct !== null) { barPct = barAt(e); showMark(); } });
+bar.addEventListener('pointerup', () => { if (barPct !== null) { cmd('seekpct', Math.round(barPct * 10) / 10); barPct = null; $('barMark').style.display = 'none'; } });
+bar.addEventListener('pointercancel', () => { barPct = null; $('barMark').style.display = 'none'; });
+function showMark() { const m = $('barMark'); m.style.display = 'block'; m.style.left = barPct + '%'; if (S && S.program) $('barTxt').textContent = tc(barPct / 100 * S.program.duration); }
+
+translate();
+poll();
+</script>
+</body>
+</html>

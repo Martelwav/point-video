@@ -23,6 +23,8 @@ Chaque zip contient aussi le mode d'emploi (FR et EN), les icônes Stream Deck e
 
 ### Nouveautés / What's new
 
+**3.1.0** — **Télécommande sur téléphone ou tablette**, comme dans BAL : bouton **TÉLÉCOMMANDE** en bas de la fenêtre, QR code à scanner, aucune application à installer. GO, pause, noir, coupe, cue à l'antenne avec temps restant et barre pour aller à un endroit du cue, cue suivant et notes en gros, liste des cues ou pads, volume, mode live, mire et fond. Code PIN possible, réseau local uniquement, verrou du mode live respecté. / *Phone or tablet remote (like BAL): REMOTE button, QR code, no app to install; GO, cues, pads, time left, notes, volume; optional PIN.*
+
 **3.0.1** — Mapping : fermeture des masques corrigée. Pour fermer un masque : cliquer sur le premier point (entouré de blanc), double-cliquer, appuyer sur Entrée ou sur le bouton « Fermer le masque ». Retour arrière enlève le dernier point, Échap annule. Entrée ne peut plus lancer un cue pendant le dessin d'un masque. / *Mapping: closing a mask fixed (click the first point, double-click, Enter or “Close the mask”).*
 
 **3.0.0**

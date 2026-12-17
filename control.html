@@ -236,6 +236,7 @@
       <span id="atemInd" class="atemInd" hidden>ATEM</span>
       <span id="peerInd" class="atemInd" hidden>Secours</span>
       <button id="btnTakeOver" class="takeover">Prendre la main</button>
+      <button id="btnWebRemote" class="webRemote" title="Télécommande sur téléphone ou tablette : GO, cues, temps restant, volume (QR code à scanner)">Télécommande</button>
       <span class="madeby" title="French AV">made by <img class="favmark" src="assets/fav-mark.png" alt="French AV"></span>
     </div>
   </div>
@@ -323,6 +324,32 @@
         <button id="warpReset" class="small">Remettre à zéro</button>
         <button id="warpOk" class="primary" style="margin-left:auto">Valider</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<div id="webModal" class="modal" hidden>
+  <div class="dialog small">
+    <div class="dhead"><h2>Télécommande (téléphone / tablette)</h2><button id="webClose" class="primary">Fermer</button></div>
+    <div class="webBox">
+      <p class="hint">Un téléphone ou une tablette sur le même réseau Wi-Fi que cet ordinateur pilote Point Vidéo depuis son navigateur, sans application à installer : GO, pause, noir, liste des cues et pads, temps restant, notes des cues, volume.</p>
+      <label class="chk"><input type="checkbox" id="webOn"> Activer la télécommande (téléphone / tablette)</label>
+      <div class="webRow">
+        <label>Port <input type="number" id="webPort" min="1024" max="65535" class="port"></label>
+        <label>Code PIN <input id="webPin" inputmode="numeric" maxlength="8" placeholder="aucun" class="pin"></label>
+      </div>
+      <div id="webLive" class="webLive" hidden>
+        <img id="webQr" alt="QR code">
+        <div>
+          <div class="webUrlLab">Sur le téléphone, scanner le QR code avec l'appareil photo, ou ouvrir :</div>
+          <div class="webUrl" id="webUrl"></div>
+          <div class="webClients" id="webClients"></div>
+          <div class="hint" id="webOthers"></div>
+          <p class="hint">Astuce : « Ajouter à l'écran d'accueil » en fait une vraie appli plein écran.</p>
+        </div>
+      </div>
+      <p class="hint warn" id="webErr" hidden></p>
+      <p class="hint">Sécurité : la télécommande n'est accessible que depuis le réseau local. Sur un réseau partagé (public, festival), mettre un code PIN. En mode live, elle respecte le verrou : pas de mire, pas de fond, pas d'avance dans un cue. Quitter le mode live depuis la télécommande demande une confirmation.</p>
     </div>
   </div>
 </div>
