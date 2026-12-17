@@ -1241,6 +1241,16 @@ api.onStatus(m => {
       showAlert('bad', L`${outName(m.out)} relancée`, T('La fenêtre de sortie a rencontré un problème et vient d\'être relancée automatiquement. La lecture reprend là où elle en était.'), 12000);
       break;
     }
+    case 'update-progress': {
+      const bar = $('updProg').firstChild; if (bar) bar.style.width = Math.round((m.p || 0) * 100) + '%';
+      if (m.total) $('updStatus').textContent = L`Téléchargement… ${fmtMo(m.got)} / ${fmtMo(m.total)}`;
+      break;
+    }
+    case 'update-open': if (!S.locked) openUpdateSettings(); break;
+    case 'update-available':
+      UPD.info = m.info; $('btnSettings').classList.add('updDot');
+      if (!S.locked && !playingIds().size) showAlert('ok', L`Point Vidéo ${m.info.version} est disponible`, T('Paramètres > Mise à jour pour l\'installer.'), 10000);
+      break;
     case 'gpu-restart': showAlert('bad', T('Moteur graphique relancé'), T('Windows a redémarré le moteur graphique (pilote de la carte vidéo). Vérifier l\'image sur les sorties.'), 12000); break;
     case 'open-show': if (S.locked) toast(T('Mode live : déverrouiller avant d\'ouvrir un show')); else if (confirmDiscard()) loadShowData(m.show); break;
     case 'ndi': if (m.ok) toast(L`Source NDI active : ${m.name}`); else showAlert('bad', T('NDI indisponible'), m.error, 15000); break;
@@ -1300,6 +1310,7 @@ async function refreshConfig(r) {
   S.displays = r.displays || S.displays;
   if (r.ffmpeg !== undefined) S.ffmpeg = r.ffmpeg;
   if (r.platform) S.platform = r.platform;
+  if (r.version) S.version = r.version;
   if (r.beta) { document.body.classList.add('beta'); const b = document.querySelector('.brand-txt b'); if (b && !b.querySelector('.betaTag')) b.insertAdjacentHTML('beforeend', ` <span class="betaTag" title="${esc(r.version || '')}">${T('bêta')}</span>`); }
   if (r.resolved) S.resolvedDisplays = r.resolved;
   Object.keys(S.outs).forEach(id => { if (!outIds().includes(id)) delete S.outs[id]; });
@@ -1435,6 +1446,7 @@ function renderSettings() {
   renderPeer();
   renderLang();
   $('chkPreload').checked = !!S.config.preloadWhilePlaying;
+  renderUpdate();
   const st = S.config.stage || {};
   $('stageOn').checked = !!st.enabled;
   // Écrans pris par les sorties vidéo : grisés pour le retour plateau
@@ -1581,6 +1593,76 @@ $('btnSettings').onclick = async () => {
 };
 $('btnCloseSettings').onclick = () => { $('settings').hidden = true; };
 $('settings').addEventListener('mousedown', e => { if (e.target.id === 'settings') $('settings').hidden = true; });
+
+/* ---------- Mise à jour (site French AV) ---------- */
+const UPD = { info: null, state: 'idle', ready: false };
+const fmtMo = n => (n / 1048576).toFixed(n > 1e8 ? 0 : 1).replace('.', I18N.getLang() === 'en' ? '.' : ',') + T(' Mo');
+function renderUpdate() {
+  $('updVersion').textContent = L`Version installée : ${S.version || '?'}`;
+  $('chkUpdAuto').checked = S.config.updateCheck !== false;
+  const i = UPD.info, busy = UPD.state === 'download';
+  $('btnUpdCheck').disabled = UPD.state === 'check' || busy;
+  $('updAvail').hidden = !(i && i.ok && i.available);
+  if (i && i.ok && i.available) {
+    $('updTitle').textContent = L`Point Vidéo ${i.version} est disponible` + (i.date ? ' (' + i.date.slice(0, 10) + ')' : '');
+    $('updNotes').textContent = (I18N.getLang() === 'en' ? i.notes_en : i.notes_fr) || '';
+    $('btnUpdGo').textContent = UPD.ready ? (S.platform === 'win32' ? T('Installer (ouvre l\'installateur et ferme Point Vidéo)') : T('Installer et redémarrer'))
+      : busy ? T('Téléchargement…') : T('Télécharger la mise à jour');
+    $('btnUpdGo').disabled = busy || !i.url;
+    $('btnUpdCancel').hidden = !busy;
+    $('updProg').hidden = !busy && !UPD.ready;
+  }
+}
+async function checkUpdate(quiet) {
+  if (UPD.state === 'download') return;
+  UPD.state = 'check'; UPD.ready = false;
+  if (!quiet) $('updStatus').textContent = T('Recherche en cours…');
+  renderUpdate();
+  let r;
+  try { r = await api.invoke('update-check'); } catch (e) { r = { ok: false, error: e.message }; }
+  UPD.state = 'idle'; UPD.info = r;
+  if (r.version || r.current) S.version = r.current || S.version;
+  $('updStatus').textContent = !r.ok ? T('Impossible de joindre le site French AV. Vérifier la connexion Internet, puis réessayer.')
+    : r.available ? (r.url ? '' : T('Pas de téléchargement prévu pour cet ordinateur : utiliser « Voir sur le site ».'))
+    : L`Point Vidéo est à jour (dernière version : ${r.version}).`;
+  $('btnSettings').classList.toggle('updDot', !!(r.ok && r.available));
+  renderUpdate();
+}
+$('btnUpdCheck').onclick = () => checkUpdate(false);
+$('btnUpdPage').onclick = () => api.invoke('update-open-page');
+$('btnUpdCancel').onclick = () => api.invoke('update-cancel');
+$('chkUpdAuto').addEventListener('change', e => saveConfig({ updateCheck: e.target.checked }));
+$('btnUpdGo').onclick = async () => {
+  if (S.locked) { toast(T('Impossible en mode live : quitter le mode live d\'abord')); return; }
+  if (playingIds().size) { toast(T('Arrêter la lecture avant de mettre à jour')); return; }
+  if (!UPD.ready) {
+    UPD.state = 'download'; $('updProg').firstChild.style.width = '0%'; $('updStatus').textContent = T('Téléchargement…');
+    renderUpdate();
+    const r = await api.invoke('update-download');
+    UPD.state = 'idle';
+    if (!r.ok) { $('updStatus').textContent = L`Échec du téléchargement : ${r.error}`; UPD.ready = false; renderUpdate(); return; }
+    UPD.ready = true;
+    $('updStatus').textContent = L`Téléchargé (${fmtMo(r.size)})` + (r.verified ? T(', fichier vérifié.') : '.');
+    renderUpdate();
+    return;
+  }
+  if (S.dirty) {
+    if (confirm(T('Le show contient des modifications non enregistrées.\n\nL\'enregistrer avant la mise à jour ?'))) { await saveShow(false); if (S.dirty) return; }
+    else if (!confirm(T('Mettre à jour sans enregistrer ? Les modifications du show seront perdues.'))) return;
+  }
+  const msg = S.platform === 'win32'
+    ? T('Point Vidéo va se fermer et l\'installateur de la nouvelle version va s\'ouvrir. Suivre ses étapes : vos réglages et vos shows sont conservés.\n\nContinuer ?')
+    : T('Point Vidéo va se fermer, installer la nouvelle version à la place de l\'ancienne et se rouvrir. Vos réglages et vos shows sont conservés.\n\nContinuer ?');
+  if (!confirm(msg)) return;
+  const r = await api.invoke('update-install');
+  if (!r.ok) { $('updStatus').textContent = L`Installation impossible : ${r.error}`; UPD.ready = false; renderUpdate(); return; }
+  if (r.kind === 'mac-manual') { $('updStatus').textContent = T('Point Vidéo ne peut pas remplacer l\'appli à son emplacement actuel. La nouvelle version est affichée dans le Finder : la glisser dans Applications à la place de l\'ancienne.'); return; }
+  $('updStatus').textContent = T('Installation… Point Vidéo va se fermer.');
+};
+function openUpdateSettings() {
+  $('btnSettings').click();
+  setTimeout(() => { $('updSec').scrollIntoView({ block: 'start', behavior: 'smooth' }); if (UPD.state === 'idle') checkUpdate(false); }, 150);
+}
 
 /* ====================================================================== */
 /*  Audio / mire / volume                                                  */

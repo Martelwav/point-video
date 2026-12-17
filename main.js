@@ -338,6 +338,7 @@ function sanitizeConfig() {
   config.atem = { enabled: !!a.enabled, ip: String(a.ip || '').trim().slice(0, 64), me: Math.max(0, Math.min(3, Number(a.me) || 0)) };
   config.uiMode = config.uiMode === 'simple' ? 'simple' : 'advanced';
   config.preloadWhilePlaying = !!config.preloadWhilePlaying;
+  config.updateCheck = config.updateCheck !== false;
   config.askLang = config.askLang !== false;
   const st = config.stage || {};
   config.stage = { enabled: !!st.enabled, displayId: st.displayId ?? null, fullscreen: st.fullscreen ?? null };
@@ -1447,7 +1448,8 @@ function macMenu() {
     credits: 'Point Vidéo — made by French AV 🇫🇷' });
   const { Menu } = require('electron');
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: 'Point Vidéo', submenu: [{ role: 'about', label: T('À propos de Point Vidéo') }, { type: 'separator' }, { role: 'hide', label: T('Masquer Point Vidéo') },
+    { label: 'Point Vidéo', submenu: [{ role: 'about', label: T('À propos de Point Vidéo') },
+      { label: T('Rechercher une mise à jour…'), click: () => send(controlWin, 'status', { type: 'update-open' }) }, { type: 'separator' }, { role: 'hide', label: T('Masquer Point Vidéo') },
       { role: 'hideOthers', label: T('Masquer les autres') }, { role: 'unhide', label: T('Tout afficher') }, { type: 'separator' },
       { role: 'quit', label: T('Quitter Point Vidéo') }] },
     { label: T('Édition'), submenu: [{ role: 'cut', label: T('Couper') }, { role: 'copy', label: T('Copier') }, { role: 'paste', label: T('Coller') }, { role: 'selectAll', label: T('Tout sélectionner') }] },
@@ -1492,6 +1494,48 @@ function askLanguage() {
   });
 }
 // Changement de langue depuis les paramètres : relance de l'appli (le show est repris automatiquement)
+/* ---------- Mises à jour (site French AV, repli GitHub) ---------- */
+const updater = require('./updater');
+const upd = { info: null, file: null, abort: null, busy: false };
+const netFetch = (...a) => require('electron').net.fetch(...a);
+async function updateCheck() {
+  const r = await updater.check({ fetchFn: netFetch, current: app.getVersion(), beta: BETA });
+  if (r.ok) upd.info = r;
+  return r;
+}
+ipcMain.handle('update-check', () => updateCheck());
+ipcMain.handle('update-download', async () => {
+  const info = upd.info;
+  if (!info || !info.available) return { ok: false, error: T('Aucune mise à jour à télécharger') };
+  if (!info.url) return { ok: false, error: T('Pas de téléchargement pour cet ordinateur : passer par la page du site'), page: info.page };
+  if (upd.busy) return { ok: false, error: T('Téléchargement déjà en cours') };
+  upd.busy = true; upd.file = null;
+  const ctl = new AbortController(); upd.abort = ctl;
+  try {
+    const dir = updater.workDir();
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    const r = await updater.download({ fetchFn: netFetch, url: info.url, sha256: info.sha256, dir, signal: ctl.signal,
+      onProgress: (p, got, total) => send(controlWin, 'status', { type: 'update-progress', p, got, total }) });
+    upd.file = r.file;
+    return { ok: true, size: r.size, verified: !!info.sha256 };
+  } catch (e) {
+    return { ok: false, error: ctl.signal.aborted ? T('Téléchargement annulé') : String(e && e.message || e) };
+  } finally { upd.busy = false; upd.abort = null; }
+});
+ipcMain.handle('update-cancel', () => { if (upd.abort) upd.abort.abort(); return true; });
+ipcMain.handle('update-install', async () => {
+  if (!upd.file || !fs.existsSync(upd.file)) return { ok: false, error: T('Télécharger la mise à jour d\'abord') };
+  try {
+    const job = await updater.prepareInstall({ file: upd.file, workDir: updater.workDir() });
+    job.launch();
+    if (job.kind === 'mac-manual') return { ok: true, kind: job.kind };
+    // L'installateur (Windows) ou le script (Mac) prend le relais : Point Vidéo se ferme sans redemander l'enregistrement
+    setTimeout(() => { dirty = false; quitting = true; restoreDisplayModesSync(); app.quit(); }, 700);
+    return { ok: true, kind: job.kind };
+  } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+});
+ipcMain.handle('update-open-page', () => { const u = (upd.info && upd.info.page) || updater.SITE_PAGE; shell.openExternal(u); return true; });
+
 ipcMain.handle('relaunch', () => { quitting = true; restoreDisplayModesSync(); app.relaunch({ args: process.argv.slice(1).filter(x => !/\.(pv|rp)show$/i.test(x)) }); app.exit(0); });
 
 pvMark('avant whenReady');
@@ -1522,6 +1566,10 @@ app.whenReady().then(async () => {
   atemConnect();
   pvMark('avant applyPeer();');
   applyPeer();
+  // Vérification discrète des mises à jour au démarrage (sans effet hors ligne)
+  if (config.updateCheck !== false) setTimeout(async () => {
+    try { const r = await updateCheck(); if (r.ok && r.available) send(controlWin, 'status', { type: 'update-available', info: r }); } catch {}
+  }, 8000);
 
   const onDisplays = () => { for (const id of outputs.keys()) placeOutput(id); placeStage(); send(controlWin, 'status', { type: 'displays-changed' }); };
   let lastMap = resolvedDisplays(), lastStage = stageDisplayId();

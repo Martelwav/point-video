@@ -511,3 +511,14 @@ button.webRemote.on { background: #1f7a45; border-color: #2dbe6c; color: #fff; }
 .webUrl { font: 600 20px "Barlow Semi Condensed", sans-serif; margin: 4px 0 8px; user-select: text; }
 .webUrlLab { color: var(--dim); font-size: 13px; }
 .webClients { font-size: 13px; color: var(--text); }
+
+/* Mise à jour (Paramètres) */
+.updRow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 4px 0; }
+.updAvail { margin: 10px 0; padding: 12px 14px; border: 1px solid var(--amber); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
+.updAvail > b { font: 700 17px "Barlow Condensed", sans-serif; }
+.updNotes { white-space: pre-wrap; font-size: 13px; line-height: 1.45; color: var(--dim); max-height: 180px; overflow: auto; }
+.updNotes:empty { display: none; }
+.updProg { height: 6px; border-radius: 3px; background: rgba(127, 127, 127, .25); overflow: hidden; }
+.updProg i { display: block; height: 100%; width: 0; background: var(--amber); transition: width .15s; }
+#btnSettings.updDot { position: relative; }
+#btnSettings.updDot::after { content: ""; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }

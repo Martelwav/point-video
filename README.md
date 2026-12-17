@@ -1,10 +1,10 @@
-# Point Vidéo 3.1.0
+# Point Vidéo 3.2.0
 
 Video playback for conferences and concerts, on Windows and Mac.
 
 ## Installation (Windows)
 
-1. Run **Installer Point Video 3.1.0.exe**. If Windows shows “Windows protected your PC” (the software is not digitally signed), click “More info” then “Run anyway”.
+1. Run **Installer Point Video 3.2.0.exe**. If Windows shows “Windows protected your PC” (the software is not digitally signed), click “More info” then “Run anyway”.
 2. Installation does not need administrator rights. It creates a shortcut on the Desktop and in the Start menu, and associates `.pvshow` show files.
 3. The installer first asks for its language (French or English).
 4. To uninstall: Windows Settings > Apps, or “Uninstall Point Vidéo” in the Start menu.
@@ -118,6 +118,16 @@ A phone or tablet on the same Wi-Fi controls Point Vidéo from its browser, with
 Three pages: **Player** (GO, pause, black, cut, cue on air with time left and a bar to jump within the cue, next cue, notes in large type), **Cues** (list by parts or pads: tap a cue to make it the next GO, ▶ plays it right away) and **Settings** (master volume, live mode, test pattern, background). The button turns green when the remote is on and shows how many devices are connected.
 
 > **Security:** the remote is only reachable from the local network. On a shared network (public, festival), set a **PIN code**. In live mode it respects the lock; leaving live mode from the phone asks for confirmation.
+
+## Updates
+
+**Settings → Update → Check for updates** asks the French AV website. If a newer version exists, Point Vidéo shows what's new and offers **Download the update**, then:
+- **Windows**: Point Vidéo closes and the new version's installer opens (same folder, settings and shows kept).
+- **Mac**: Point Vidéo closes, replaces the app in the same place and reopens.
+
+Updating is refused in live mode and during playback; an unsaved show is offered for saving first. By default Point Vidéo also checks quietly at startup (can be turned off). On Mac, the Point Vidéo menu also has “Check for Updates…”.
+
+The app reads `https://martelwav.github.io/french-av/updates/point-video.json` (falls back to the latest GitHub release). After each release, update that file on the site (version, the three zip URLs, optional `sha256`).
 
 ## Mirabox N4 Pro / Companion
 

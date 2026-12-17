@@ -1,10 +1,10 @@
-# Point Vidéo 3.1.0
+# Point Vidéo 3.2.0
 
 Lecteur vidéo de régie pour conférences et concerts, sous Windows et Mac.
 
 ## Installation (Windows)
 
-1. Lancer **Installer Point Video 3.1.0.exe**. Si Windows affiche « Windows a protégé votre ordinateur » (le logiciel n'est pas signé numériquement), cliquer sur « Informations complémentaires » puis « Exécuter quand même ».
+1. Lancer **Installer Point Video 3.2.0.exe**. Si Windows affiche « Windows a protégé votre ordinateur » (le logiciel n'est pas signé numériquement), cliquer sur « Informations complémentaires » puis « Exécuter quand même ».
 2. L'installation ne demande pas de droits administrateur. Elle crée un raccourci sur le Bureau et dans le menu Démarrer, et associe les fichiers de show `.pvshow`.
 3. L'installateur demande d'abord sa langue (français ou anglais).
 4. Pour désinstaller : Paramètres Windows > Applications, ou « Désinstaller Point Vidéo » dans le menu Démarrer.
@@ -117,6 +117,14 @@ Un téléphone ou une tablette sur le même Wi-Fi pilote Point Vidéo depuis son
 Trois pages : **Lecteur** (GO, pause, noir, coupe, cue à l'antenne avec temps restant et barre pour aller à un endroit du cue, cue suivant, notes en gros), **Cues** (liste par parties ou pads : toucher un cue le prépare pour le prochain GO, ▶ le lance tout de suite) et **Réglages** (volume général, mode live, mire, fond). Le bouton devient vert quand la télécommande est active et indique le nombre d'appareils connectés.
 
 > **Sécurité :** la télécommande n'est accessible que depuis le réseau local. Sur un réseau partagé (public, festival), mettre un **code PIN**. En mode live, elle respecte le verrou ; quitter le mode live depuis le téléphone demande une confirmation.
+
+## Mise à jour
+
+**Paramètres → Mise à jour → Rechercher une mise à jour** interroge le site French AV. Si une version plus récente existe, Point Vidéo affiche ses nouveautés et propose **Télécharger la mise à jour**, puis :
+- **Windows** : Point Vidéo se ferme et l'installateur de la nouvelle version s'ouvre (même dossier, réglages et shows conservés).
+- **Mac** : Point Vidéo se ferme, remplace l'appli au même endroit et se rouvre.
+
+La mise à jour est refusée en mode live et pendant une lecture ; un show non enregistré est proposé à l'enregistrement d'abord. Par défaut, Point Vidéo vérifie aussi discrètement au démarrage (option à décocher). Sur Mac, le menu Point Vidéo contient aussi « Rechercher une mise à jour… ».
 
 ## Mirabox N4 Pro / Companion
 

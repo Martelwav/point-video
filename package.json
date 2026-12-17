@@ -1,7 +1,7 @@
 {
   "name": "point-video",
   "productName": "Point Vidéo",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "license": "GPL-3.0-or-later",
   "description": "Point Vidéo : lecteur vidéo de régie pour conférences et concerts.",
   "main": "main.js",
@@ -32,7 +32,8 @@
       "mapping.js",
       "mapmath.js",
       "mapedit.js",
-      "remote.html"
+      "remote.html",
+      "updater.js"
     ],
     "fileAssociations": [
       {

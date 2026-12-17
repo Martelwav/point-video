@@ -452,6 +452,26 @@
       </div>
     </section>
 
+    <section id="updSec">
+      <h3>Mise à jour</h3>
+      <div class="updRow">
+        <span id="updVersion" class="hint"></span>
+        <button id="btnUpdCheck">Rechercher une mise à jour</button>
+      </div>
+      <p id="updStatus" class="hint"></p>
+      <div id="updAvail" class="updAvail" hidden>
+        <b id="updTitle"></b>
+        <div id="updNotes" class="updNotes"></div>
+        <div id="updProg" class="updProg" hidden><i></i></div>
+        <div class="updRow">
+          <button class="primary" id="btnUpdGo">Télécharger la mise à jour</button>
+          <button id="btnUpdCancel" hidden>Annuler</button>
+          <button id="btnUpdPage">Voir sur le site</button>
+        </div>
+      </div>
+      <label class="chk"><input type="checkbox" id="chkUpdAuto"> Vérifier au démarrage (quelques secondes après l'ouverture, sans effet hors ligne)</label>
+    </section>
+
     <section class="adv-only">
       <h3>Avancé</h3>
       <label class="chk win-only"><input type="checkbox" id="chkAdvanced"> Régler la résolution et la fréquence (Hz) des écrans de sortie</label>
