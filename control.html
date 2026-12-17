@@ -171,8 +171,8 @@
         </div>
 
         <div id="atemPick" class="adv-only" hidden>
-          <div class="sect">Mélangeur ATEM</div>
-          <div class="row"><button id="btnAtemCue">Commandes ATEM…</button></div>
+          <div class="sect" id="atemSect">Mélangeur vidéo</div>
+          <div class="row"><button id="btnAtemCue">Commandes du mélangeur…</button></div>
           <p class="hint" id="atemSummary"></p>
         </div>
 
@@ -420,14 +420,16 @@
     </section>
 
     <section class="adv-only">
-      <h3>Mélangeur ATEM</h3>
-      <label class="chk"><input type="checkbox" id="atemEnabled"> Piloter un mélangeur Blackmagic ATEM depuis les cues</label>
+      <h3>Mélangeur vidéo (ATEM, GoStream)</h3>
+      <label class="chk"><input type="checkbox" id="atemEnabled"> Piloter un mélangeur vidéo depuis les cues</label>
       <div class="atemRow">
+        <label>Mélangeur <select id="atemKind"><option value="atem">Blackmagic ATEM</option><option value="gostream">OSEE GoStream (Duet, Deck…)</option></select></label>
         <label>Adresse IP <input id="atemIp" placeholder="192.168.10.240" spellcheck="false"></label>
-        <label>Bus M/E <select id="atemMe"><option value="0">M/E 1</option><option value="1">M/E 2</option><option value="2">M/E 3</option><option value="3">M/E 4</option></select></label>
+        <label id="atemMeLbl">Bus M/E <select id="atemMe"><option value="0">M/E 1</option><option value="1">M/E 2</option><option value="2">M/E 3</option><option value="3">M/E 4</option></select></label>
         <span id="atemStatusTxt" class="hint"></span>
       </div>
-      <p class="hint">Chaque cue peut ensuite envoyer une commande à son début et à sa fin : choisir l'entrée, faire la transition et activer l'audio de cette entrée (bouton « Commandes ATEM… » dans les réglages du cue).</p>
+      <p class="hint">Chaque cue peut ensuite envoyer une commande à son début et à sa fin : choisir l'entrée, faire la transition et activer l'audio de cette entrée (bouton « Commandes du mélangeur… » dans les réglages du cue).</p>
+      <p class="hint" id="gsHint" hidden>GoStream : indiquer l'adresse IP du mélangeur (visible dans son menu réseau), sur le même réseau que ce PC. Point Vidéo s'y connecte sur le port 19010, comme Companion. La transition auto utilise le type et la durée réglés sur le mélangeur.</p>
     </section>
 
     <section>
@@ -515,7 +517,7 @@
 
 <div id="atemModal" class="modal" hidden>
   <div class="dialog narrow">
-    <div class="dhead"><h2>Commandes ATEM <span id="atemCue"></span></h2><button id="btnAtemClose">Fermer</button></div>
+    <div class="dhead"><h2><span id="atemH">Commandes ATEM</span> <span id="atemCue"></span></h2><button id="btnAtemClose">Fermer</button></div>
     <p class="hint" id="atemConnInfo"></p>
     <section id="atemStart"></section>
     <section id="atemEnd"></section>

@@ -80,7 +80,7 @@ const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'];
 /* ====================================================================== */
 const configFile = () => path.join(app.getPath('userData'), 'config.json');
 let config = { mode: 'mirror', outputs: [{ id: 'o1', name: T('Sortie 1'), displayId: null, fullscreen: null }], monitorFps: 15,
-  remote: { keys: {}, http: false, port: 7333 }, atem: { enabled: false, ip: '192.168.10.240', me: 0 },
+  remote: { keys: {}, http: false, port: 7333 }, atem: { enabled: false, kind: 'atem', ip: '192.168.10.240', me: 0 },
   uiMode: 'advanced', stage: { enabled: false, displayId: null, fullscreen: null }, preloadWhilePlaying: false,
   osc: { enabled: false, port: 8000 }, midi: { enabled: false, input: '', map: {}, pc: false } };
 const simple = () => config.uiMode === 'simple';
@@ -335,7 +335,7 @@ function sanitizeConfig() {
   config.remote = { keys, http: !!r.http, port: Math.max(1024, Math.min(65535, Number(r.port) || 7333)),
     web: { on: !!w.on, port: Math.max(1024, Math.min(65535, Number(w.port) || 8080)), pin: String(w.pin || '').replace(/\D/g, '').slice(0, 8) } };
   const a = config.atem || {};
-  config.atem = { enabled: !!a.enabled, ip: String(a.ip || '').trim().slice(0, 64), me: Math.max(0, Math.min(3, Number(a.me) || 0)) };
+  config.atem = { enabled: !!a.enabled, kind: a.kind === 'gostream' ? 'gostream' : 'atem', ip: String(a.ip || '').trim().slice(0, 64), me: Math.max(0, Math.min(3, Number(a.me) || 0)) };
   config.uiMode = config.uiMode === 'simple' ? 'simple' : 'advanced';
   config.preloadWhilePlaying = !!config.preloadWhilePlaying;
   config.updateCheck = config.updateCheck !== false;
@@ -1362,8 +1362,8 @@ setInterval(() => {
 /* ====================================================================== */
 /*  Mélangeur ATEM                                                         */
 /* ====================================================================== */
-let atem = null, lastAtemKey = '', atemTimer = null;
-let atemState = { status: 'off', model: '', inputs: [], audio: null, error: null };
+let atem = null, gs = null, lastAtemKey = '', atemTimer = null;
+let atemState = { status: 'off', kind: 'atem', model: '', inputs: [], audio: null, error: null };
 const pushAtem = () => send(controlWin, 'status', { type: 'atem', ...atemState });
 
 function atemInfo() {
@@ -1385,12 +1385,14 @@ function atemConnect() {
     const old = atem; atem = null;
     try { old.removeAllListeners(); old.disconnect().catch(() => {}).finally(() => old.destroy && old.destroy().catch(() => {})); } catch {}
   }
+  if (gs) { const old = gs; gs = null; try { old.removeAllListeners(); old.disconnect(); } catch {} }
   const cfg = config.atem;
-  if (!cfg.enabled || !cfg.ip || simple()) { atemState = { status: 'off', model: '', inputs: [], audio: null, error: null }; pushAtem(); return; }
+  if (!cfg.enabled || !cfg.ip || simple()) { atemState = { status: 'off', kind: cfg.kind, model: '', inputs: [], audio: null, error: null }; pushAtem(); return; }
+  if (cfg.kind === 'gostream') { gostreamConnect(cfg); return; }
   let Atem;
   try { ({ Atem } = require('atem-connection')); } catch (e) { atemState = { ...atemState, status: 'error', error: T('Module ATEM absent') }; pushAtem(); return; }
   const a = atem = new Atem({ disableMultithreaded: true });
-  atemState = { status: 'connecting', model: '', inputs: [], audio: null, error: null };
+  atemState = { status: 'connecting', kind: 'atem', model: '', inputs: [], audio: null, error: null };
   pushAtem();
   a.on('connected', () => { if (atem !== a) return; atemState.status = 'connected'; atemState.error = null; atemInfo(); });
   a.on('disconnected', () => { if (atem !== a) return; atemState.status = 'connecting'; pushAtem(); });
@@ -1402,7 +1404,42 @@ function atemConnect() {
 // Les entrées lecteur média vidéo (3010, 3020…) correspondent aux sources audio 2001, 2002…
 const atemAudioId = id => (id >= 3010 && id < 4000 ? 2000 + Math.round((id - 3000) / 10) : id);
 
+/* ---------- OSEE GoStream (Duet, Deck…) : mêmes commandes de cue que l'ATEM ---------- */
+function gostreamConnect(cfg) {
+  const { GoStream, sourceName } = require('./gostream');
+  const g = gs = new GoStream();
+  atemState = { status: 'connecting', kind: 'gostream', model: '', inputs: [], audio: 'gostream', mes: 1, error: null };
+  pushAtem();
+  const info = () => {
+    if (gs !== g) return;
+    const i = g.info;
+    atemState.model = i.name && i.model && !i.model.includes(i.name) ? `${i.model} « ${i.name} »` : (i.model || i.name || 'GoStream');
+    // Entrées vidéo annoncées par le mélangeur (1, 2, 3, 4 sur un Duet), puis les sources internes utiles
+    const ids = [...new Set([...(i.inputs.length ? i.inputs : [1, 2, 3, 4]), 3010, 3020, 2001, 2002, 1000, 0])];
+    atemState.inputs = ids.map(id => ({ id, name: sourceName(id, T) }));
+    pushAtem();
+  };
+  g.on('connected', () => { if (gs !== g) return; atemState.status = 'connected'; atemState.error = null; info(); });
+  g.on('stateChanged', () => { clearTimeout(atemTimer); atemTimer = setTimeout(info, 200); });
+  g.on('disconnected', () => { if (gs !== g) return; atemState.status = 'connecting'; pushAtem(); });
+  g.on('error', e => { if (gs !== g) return; atemState.error = String(e && e.message || e); if (!g.connected) { atemState.status = 'connecting'; pushAtem(); } });
+  g.connect(cfg.ip);
+}
+async function gostreamRun(act) {
+  if (!gs || !gs.connected) return { ok: false, msg: T('GoStream non connecté') };
+  const input = Number(act.input);
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  try {
+    if (act.transition === 'cut') { await gs.preview(input); await wait(40); await gs.cut(); }
+    else if (act.transition === 'auto') { await gs.preview(input); await wait(40); await gs.auto(); }
+    else if (act.transition === 'preview') await gs.preview(input);
+    if (act.audio === 'on' || act.audio === 'afv') await gs.audio(input, act.audio === 'afv' ? 2 : 1);
+    return { ok: true };
+  } catch (e) { return { ok: false, msg: e.message }; }
+}
+
 async function atemRun(act) {
+  if (config.atem.kind === 'gostream') return gostreamRun(act);
   if (!atem || atemState.status !== 'connected') return { ok: false, msg: T('ATEM non connecté') };
   const me = Math.min(config.atem.me || 0, (atemState.mes || 1) - 1);
   const input = Number(act.input);

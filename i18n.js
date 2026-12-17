@@ -710,6 +710,25 @@
     "Téléchargement déjà en cours": "Download already in progress",
     "Téléchargement annulé": "Download cancelled",
     "Télécharger la mise à jour d'abord": "Download the update first",
+    // ---- Mélangeur OSEE GoStream
+    "Mélangeur vidéo (ATEM, GoStream)": "Video switcher (ATEM, GoStream)",
+    "Piloter un mélangeur vidéo depuis les cues": "Control a video switcher from the cues",
+    "Mélangeur": "Switcher",
+    "Mélangeur vidéo": "Video switcher",
+    "Commandes du mélangeur…": "Switcher commands…",
+    "Chaque cue peut ensuite envoyer une commande à son début et à sa fin : choisir l'entrée, faire la transition et activer l'audio de cette entrée (bouton « Commandes du mélangeur… » dans les réglages du cue).": "Each cue can then send a command at its start and end: select the input, run the transition and enable that input's audio (“Switcher commands…” button in the cue settings).",
+    "GoStream : indiquer l'adresse IP du mélangeur (visible dans son menu réseau), sur le même réseau que ce PC. Point Vidéo s'y connecte sur le port 19010, comme Companion. La transition auto utilise le type et la durée réglés sur le mélangeur.": "GoStream: enter the switcher's IP address (shown in its network menu), on the same network as this computer. Point Vidéo connects on port 19010, like Companion. The auto transition uses the type and duration set on the switcher.",
+    "GoStream non connecté": "GoStream not connected",
+    "Connecté : {0} ({1} sources)": "Connected: {0} ({1} sources)",
+    "Mire de barres": "Color bars",
+    "Couleur 1": "Color 1",
+    "Couleur 2": "Color 2",
+    "Lecteur média 1": "Media player 1",
+    "Lecteur média 1 (clé)": "Media player 1 (key)",
+    "Lecteur média 2": "Media player 2",
+    "Lecteur média 2 (clé)": "Media player 2 (key)",
+    "Multi-source": "Multi-source",
+    "Source ": "Source ",
   };
 
   let lang = 'fr';

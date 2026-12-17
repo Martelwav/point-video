@@ -33,7 +33,8 @@
       "mapmath.js",
       "mapedit.js",
       "remote.html",
-      "updater.js"
+      "updater.js",
+      "gostream.js"
     ],
     "fileAssociations": [
       {

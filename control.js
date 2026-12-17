@@ -465,7 +465,7 @@ function badges(c) {
   const cr = c.crop || {};
   if (cr.l || cr.r || cr.t || cr.b) inline += `<span class="badge info" title="${T("Recadré")}">${T("Recadré")}</span>`;
   if (fxActive(c) && c.type !== 'image') inline += `<span class="badge info" title="${T("Égaliseur ou compresseur actif")}">${[c.fx.eq.on && 'EQ', c.fx.comp.on && 'Comp'].filter(Boolean).join(' + ')}</span>`;
-  if (atemOn() && c.atem && (c.atem.start.on || c.atem.end.on)) inline += `<span class="badge info" title="${T("Envoie des commandes à l'ATEM")}">ATEM</span>`;
+  if (atemOn() && c.atem && (c.atem.start.on || c.atem.end.on)) inline += `<span class="badge info" title="${mx(T("Envoie des commandes à l'ATEM"))}">${isGs() ? 'GoStream' : 'ATEM'}</span>`;
   return { inline, below: '' };
 }
 
@@ -1470,6 +1470,8 @@ function renderSettings() {
   $('atemEnabled').checked = !!at.enabled;
   $('atemIp').value = at.ip || '';
   $('atemMe').value = String(at.me || 0);
+  $('atemKind').value = at.kind === 'gostream' ? 'gostream' : 'atem';
+  $('atemMeLbl').hidden = isGs(); $('gsHint').hidden = !isGs();
   updateAtemUi();
   document.querySelectorAll('.themes button').forEach(b => b.classList.toggle('on', b.dataset.theme === document.documentElement.dataset.theme));
 }
@@ -2031,6 +2033,9 @@ function updateGr() {
 /* ====================================================================== */
 const ATEM_TR = [['cut', T('Coupe')], ['auto', T('Transition auto')], ['preview', T('Preview seulement')]];
 const ATEM_AU = [['none', T('Ne rien changer')], ['on', T('Activer l\'audio de l\'entrée')], ['afv', T('Audio suit la vidéo (AFV)')]];
+// Nom du mélangeur dans les textes : « l'ATEM » devient « le GoStream »…
+function isGs() { return !!(S.config && S.config.atem && S.config.atem.kind === 'gostream'); }
+function mx(t) { return !isGs() ? t : String(t).replace(/à l'ATEM/g, 'au GoStream').replace(/L'ATEM/g, 'Le GoStream').replace(/l'ATEM/g, 'le GoStream').replace(/ATEM/g, 'GoStream'); }
 const atemInputName = id => { const i = (S.atem.inputs || []).find(x => x.id === Number(id)); return i ? i.name : T('entrée ') + id; };
 
 function atemSummary(c) {
@@ -2046,8 +2051,8 @@ function atemSummary(c) {
 async function runAtem(act, isTest) {
   const go = async () => {
     const r = await api.invoke('atem-run', act);
-    if (!r.ok) toast(T('ATEM : ') + r.msg);
-    else if (isTest) toast(T('Commande envoyée à l\'ATEM'));
+    if (!r.ok) toast(mx(T('ATEM : ')) + r.msg);
+    else if (isTest) toast(mx(T('Commande envoyée à l\'ATEM')));
   };
   if (act.delay > 0 && !isTest) setTimeout(go, act.delay * 1000); else go();
 }
@@ -2070,9 +2075,10 @@ function renderAtemModal() {
   if (!c) { $('atemModal').hidden = true; return; }
   $('atemCue').textContent = c.name;
   const st = S.atem;
-  $('atemConnInfo').textContent = st.status === 'connected'
+  $('atemH').textContent = mx(T('Commandes ATEM'));
+  $('atemConnInfo').textContent = mx(st.status === 'connected'
     ? L`Connecté à ${st.model || T('l\'ATEM')} (${(st.inputs || []).length} entrées).`
-    : T('L\'ATEM n\'est pas connecté pour l\'instant. Les commandes peuvent déjà être préparées ; les entrées se nomment automatiquement une fois connecté.');
+    : T('L\'ATEM n\'est pas connecté pour l\'instant. Les commandes peuvent déjà être préparées ; les entrées se nomment automatiquement une fois connecté.'));
   for (const k of ['start', 'end']) {
     const a = c.atem[k];
     const inputs = st.inputs && st.inputs.length ? st.inputs : null;
@@ -2084,7 +2090,7 @@ function renderAtemModal() {
     const opts = (list, v) => list.map(([val, lab]) => `<option value="${val}" ${val === v ? 'selected' : ''}>${lab}</option>`).join('');
     $(k === 'start' ? 'atemStart' : 'atemEnd').innerHTML = `
       <label class="chk big"><input type="checkbox" data-k="on" ${a.on ? 'checked' : ''}> ${k === 'start' ? T('Au lancement du cue') : T('À la fin du cue')}</label>
-      <p class="hint">${k === 'start' ? T('Envoyé au GO, après le délai choisi. La transition auto utilise le type et la durée réglés sur l\'ATEM.') : T('Envoyé quand le cue se termine, ou quand on fait Noir ou Coupe pendant qu\'il joue. Rien n\'est envoyé si un autre cue le remplace.')}</p>
+      <p class="hint">${k === 'start' ? mx(T('Envoyé au GO, après le délai choisi. La transition auto utilise le type et la durée réglés sur l\'ATEM.')) : T('Envoyé quand le cue se termine, ou quand on fait Noir ou Coupe pendant qu\'il joue. Rien n\'est envoyé si un autre cue le remplace.')}</p>
       <div class="atemBlock ${a.on ? '' : 'off'}" data-sec="${k}">
         <label>${T("Entrée")} ${inSel}</label>
         <label>${T("Transition")} <select data-k="transition">${opts(ATEM_TR, a.transition)}</select></label>
@@ -2120,13 +2126,17 @@ function updateAtemUi() {
   const ind = $('atemInd');
   ind.hidden = !on;
   ind.className = 'atemInd ' + (st.status === 'connected' ? 'ok' : 'bad');
-  ind.title = st.status === 'connected' ? L`ATEM connecté : ${st.model}` : st.status === 'connecting' ? T('Connexion à l\'ATEM…') : T('ATEM non connecté') + (st.error ? ' : ' + st.error : '');
-  const txt = { off: T('Désactivé'), connecting: T('Connexion en cours…'), connected: L`Connecté : ${st.model} (${(st.inputs || []).length} entrées, audio ${st.audio === 'fairlight' ? 'Fairlight' : st.audio === 'classic' ? T('classique') : T('non détecté')})`, error: T('Erreur : ') + (st.error || '') }[st.status] || '';
+  ind.textContent = isGs() ? 'GoStream' : 'ATEM';
+  ind.title = mx(st.status === 'connected' ? L`ATEM connecté : ${st.model}` : st.status === 'connecting' ? T('Connexion à l\'ATEM…') : T('ATEM non connecté')) + (st.error ? ' : ' + st.error : '');
+  const txt = { off: T('Désactivé'), connecting: T('Connexion en cours…') + (st.error && st.kind === 'gostream' ? ' (' + st.error + ')' : ''), connected: st.audio === 'gostream' ? L`Connecté : ${st.model} (${(st.inputs || []).length} sources)` : L`Connecté : ${st.model} (${(st.inputs || []).length} entrées, audio ${st.audio === 'fairlight' ? 'Fairlight' : st.audio === 'classic' ? T('classique') : T('non détecté')})`, error: T('Erreur : ') + (st.error || '') }[st.status] || '';
+  $('atemMeLbl').hidden = isGs();
+  $('gsHint').hidden = !isGs();
   $('atemStatusTxt').textContent = txt;
   if (!$('atemModal').hidden) renderAtemModal();
   updateInspector(false);
 }
 $('atemEnabled').addEventListener('change', e => saveConfig({ atem: { ...S.config.atem, enabled: e.target.checked } }));
+$('atemKind').addEventListener('change', async e => { await saveConfig({ atem: { ...S.config.atem, kind: e.target.value } }); updateAtemUi(); render(); });
 const stageCfg = () => ({ enabled: $('stageOn').checked, displayId: $('stageDisp').value ? Number($('stageDisp').value) : null,
   fullscreen: $('stageFull').value === 'auto' ? null : $('stageFull').value === 'full' });
 ['stageOn', 'stageDisp', 'stageFull'].forEach(id => $(id).addEventListener('change', async () => { await saveConfig({ stage: stageCfg() }); sendStage(true); }));
@@ -2206,7 +2216,7 @@ async function setUiMode(mode) {
   if (mode === 'simple') {
     const lost = [];
     if (S.config.outputs.length > 1) lost.push(L`seule la première sortie reste active (${S.config.outputs.length - 1} autre(s) mise(s) de côté)`);
-    if (S.config.atem && S.config.atem.enabled) lost.push(T('l\'ATEM est déconnecté'));
+    if (S.config.atem && S.config.atem.enabled) lost.push(mx(T('l\'ATEM est déconnecté')));
     if (S.config.stage && S.config.stage.enabled) lost.push(T('le retour plateau est fermé'));
     const r = S.config.remote || {};
     if (r.http || Object.keys(r.keys || {}).length || (S.config.osc || {}).enabled || (S.config.midi || {}).enabled) lost.push(T('la télécommande, l\'OSC et le MIDI sont coupés'));
@@ -2258,9 +2268,9 @@ async function runCheck() {
   }
   const atemCues = list.filter(c => c.atem && (c.atem.start.on || c.atem.end.on));
   if (atemCues.length) {
-    if (!atemOn()) add('info', L`${atemCues.length} cue(s) ont des commandes ATEM, mais le pilotage ATEM est désactivé.`);
-    else if (S.atem.status !== 'connected') add('bad', L`L'ATEM n'est pas connecté alors que ${atemCues.length} cue(s) lui envoient des commandes.`);
-    else add('ok', L`ATEM connecté (${S.atem.model}).`);
+    if (!atemOn()) add('info', mx(L`${atemCues.length} cue(s) ont des commandes ATEM, mais le pilotage ATEM est désactivé.`));
+    else if (S.atem.status !== 'connected') add('bad', mx(L`L'ATEM n'est pas connecté alors que ${atemCues.length} cue(s) lui envoient des commandes.`));
+    else add('ok', mx(L`ATEM connecté (${S.atem.model}).`));
   }
   for (const [id, p] of Object.entries(S.backgrounds)) {
     if (outIds().includes(id) && !(await api.invoke('exists', p))) add('bad', L`Image de fond introuvable pour ${outName(id)} : ${fileName(p)}.`);
