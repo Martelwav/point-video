@@ -130,20 +130,26 @@ async function download({ fetchFn, url, sha256, dir, onProgress, signal }) {
   const total = Number(r.headers.get('content-length')) || 0;
   const hash = crypto.createHash('sha256');
   const out = fs.createWriteStream(file);
-  let got = 0, last = 0;
+  let got = 0, last = 0, werr = null, fail;
+  // Disque plein, dossier retiré… : l'erreur d'écriture arrête le téléchargement au lieu de le bloquer
+  const broken = new Promise((_, rej) => { fail = rej; });
+  broken.catch(() => {});
+  out.on('error', e => { werr = e; fail(e); });
   try {
     const reader = r.body.getReader();
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await Promise.race([reader.read(), broken]);
       if (done) break;
       const buf = Buffer.from(value);
       hash.update(buf); got += buf.length;
-      if (!out.write(buf)) await new Promise(res => out.once('drain', res));
+      if (werr) throw werr;
+      if (!out.write(buf)) await Promise.race([new Promise(res => out.once('drain', res)), broken]);
       const now = Date.now();
       if (onProgress && now - last > 150) { last = now; onProgress(total ? got / total : 0, got, total); }
     }
   } catch (e) { out.destroy(); try { fs.unlinkSync(file); } catch {} throw e; }
-  await new Promise((res, rej) => out.end(err => (err ? rej(err) : res())));
+  try { await Promise.race([new Promise((res, rej) => out.end(err => (err ? rej(err) : res()))), broken]); }
+  catch (e) { try { fs.unlinkSync(file); } catch {} throw e; }
   if (onProgress) onProgress(1, got, total || got);
   if (total && got !== total) { try { fs.unlinkSync(file); } catch {} throw new Error('téléchargement incomplet'); }
   const digest = hash.digest('hex');

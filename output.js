@@ -27,6 +27,8 @@ let zTop = 1;
 let tokenSeq = 0;
 
 const clamp01 = x => Math.max(0, Math.min(1, x));
+const clampVol = x => Math.max(0, Math.min(2, x));   // volume d'un cue : jusqu'à 200 % avec Web Audio
+const errOnce = new Set();
 const toControl = msg => api.toControl({ ...msg, out: OUT_ID });
 // Contexte WebGL perdu (pilote graphique réinitialisé, mise en veille…) : la sortie est recréée et reprend la lecture
 let gpuLost = false;
@@ -45,10 +47,12 @@ class Feed extends AudioWorkletProcessor {
       if (m.chunk) { if (m.gen === this.gen) this.q.push(new Float32Array(m.chunk)); }
       else if (m.cmd === 'play') this.playing = true;
       else if (m.cmd === 'pause') this.playing = false;
+      else if (m.cmd === 'end') { this.dead = true; this.q = []; }
       else if (m.cmd === 'reset') { this.q = []; this.off = 0; this.consumed = 0; this.gen = m.gen; }
     };
   }
   process(_in, outputs) {
+    if (this.dead) return false;   // cue terminé : le moteur audio libère ce lecteur
     const L = outputs[0][0], R = outputs[0][1] || L, n = L.length;
     let i = 0;
     if (this.playing) {
@@ -78,6 +82,8 @@ function audioCtx() {
     if (sinkId && actx.setSinkId) actx.setSinkId(sinkId).catch(() => {});
     const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
     workletReady = actx.audioWorklet.addModule(url);
+    // Carte son débranchée, mise en veille… : le moteur audio est relancé dès que possible
+    actx.onstatechange = () => { if (actx.state !== 'running' && actx.state !== 'closed') setTimeout(() => actx.resume().catch(() => {}), 200); };
   }
   if (actx.state !== 'running') actx.resume().catch(() => {});
   return actx;
@@ -172,7 +178,7 @@ function applyFx(chain, fx) {
     f.Q.setTargetAtTime(Math.max(0.1, Math.min(18, +b.q || 1)), t, 0.02);
   });
   const on = !!cp.on;
-  const T = on ? Math.max(-60, Math.min(0, +cp.threshold || -24)) : 0;
+  const T = on ? Math.max(-60, Math.min(0, Number.isFinite(+cp.threshold) ? +cp.threshold : -24)) : 0;
   const R = on ? Math.max(1, Math.min(20, +cp.ratio || 8)) : 1;
   chain.comp.threshold.setTargetAtTime(T, t, 0.02);
   chain.comp.ratio.setTargetAtTime(R, t, 0.02);
@@ -249,7 +255,7 @@ class HtmlPlayer {
   seekTo(t) { this.el.currentTime = this.start + Math.max(0, t); }
   get dropped() { try { return this.el.getVideoPlaybackQuality().droppedVideoFrames; } catch { return 0; } }
   setVolume(x) {
-    const v = this.cue.muted ? 0 : clamp01(x);
+    const v = this.cue.muted ? 0 : this.gainNode ? clampVol(x) : clamp01(x);
     if (this.gainNode) {
       if (Math.abs((this.lastVol ?? -1) - v) > 0.002) { this.lastVol = v; this.gainNode.gain.setTargetAtTime(v, actx.currentTime, 0.012); }
       return;
@@ -303,6 +309,7 @@ function cdTotal(cue) {
     if (!m) return 0;
     const now = new Date(), t = new Date(now);
     t.setHours(+m[1], +m[2], 0, 0);
+    if (now - t > 12 * 3600e3) t.setDate(t.getDate() + 1);   // « 00:00 » réglé le soir : c'est minuit prochain
     return Math.max(0, (t - now) / 1000);
   }
   return Math.max(0, +cd.dur || 0);
@@ -362,7 +369,7 @@ class FfPlayer {
     this.hasAudio = !!m.hasAudio && !cue.muted;
     this.alpha = !!m.alpha;
     this.start = cue.in || 0;
-    this.passLen = Math.max(0.04, ((cue.out > 0 ? Math.min(cue.out, m.duration || cue.out) : m.duration) || 0) - this.start);
+    this.setLength(cue);
     this.looping = false;
     this.playing = false;
     this.ended = false;
@@ -373,12 +380,22 @@ class FfPlayer {
     this.audioDone = !this.hasAudio;
     this.lastAudioT = 0;
     this.wall = { acc: 0, start: performance.now() };
+    this.aReportW = performance.now(); this.stallTicks = 0; this.stalled = null;
     this.firstFrame = false;
     this.volume = -1;
     this.ready = new Promise(res => { this._ready = res; });
     setTimeout(() => this._ready(), 4000);
-    if (this.hasVideo) this.setupGL(size.w, size.h, m.h);
+    this.hd = m.h >= 720;
+    if (this.hasVideo) this.setupGL(size.w, size.h);
     this.init();
+  }
+
+  // Durée d'une passe ; inconnue pour certains fichiers (flux, enregistrement interrompu) : on lit jusqu'au bout
+  setLength(cue) {
+    const d = (cue.meta && cue.meta.duration) || 0;
+    const end = cue.out > 0 ? Math.min(cue.out, d || cue.out) : d;
+    this.known = end > 0;
+    this.passLen = this.known ? Math.max(0.04, end - this.start) : 360000;
   }
 
   async init() {
@@ -395,6 +412,8 @@ class FfPlayer {
         this.fx.output.connect(this.gainNode).connect(bus());
         this.node.port.onmessage = e => {
           const d = e.data;
+          this.aReportW = performance.now(); this.stallTicks = 0;
+          if (this.stalled) { this.stalledEnd(); return; }
           if (d.gen !== this.gen) return;
           this.aConsumed = d.consumed; this.aReportT = d.t; this.aStarved = d.starved;
           this.pumpAudio();
@@ -407,17 +426,21 @@ class FfPlayer {
   }
 
   /* ---------- WebGL ---------- */
-  setupGL(w, h, srcH) {
+  setSize(w, h) {
     this.w = w; this.h = h;
     this.cw = w >> 1; this.ch = h >> 1;
     this.frameSize = w * h + 2 * this.cw * this.ch + (this.alpha ? w * h : 0);
+  }
+  setupGL(w, h) {
+    this.setSize(w, h);
+    this.texW = w; this.texH = h;
     this.poolSize = Math.max(6, Math.ceil(this.fps * 0.3));
     const c = this.el = document.createElement('canvas');
     c.className = 'media';
     c.width = w; c.height = h;
     const gl = this.gl = c.getContext('webgl', { alpha: true, premultipliedAlpha: false, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance',
       preserveDrawingBuffer: !!window.MAPPING });   // en mapping, l'image est recopiée dans la composition
-    if (!gl) { this.glFail = true; return; }
+    if (!gl) { this.glFail = true; setTimeout(() => this.fail(T('Affichage vidéo impossible (carte graphique)')), 0); return; }
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
     const prog = gl.createProgram();
     gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
@@ -445,16 +468,24 @@ class FfPlayer {
       return t;
     });
     gl.uniform1f(gl.getUniformLocation(prog, 'hasA'), this.alpha ? 1 : 0);
-    gl.uniformMatrix3fv(gl.getUniformLocation(prog, 'm'), false, new Float32Array(srcH >= 720 ? BT709 : BT601));
+    gl.uniformMatrix3fv(gl.getUniformLocation(prog, 'm'), false, new Float32Array(this.hd ? BT709 : BT601));
     gl.viewport(0, 0, w, h);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
   }
 
-  upload(buf) {
+  upload(d, buf) {
     const gl = this.gl;
     if (!gl) return;
-    const { w, h, cw, ch } = this;
+    const { w, h } = d, cw = w >> 1, ch = h >> 1;
+    if (this.texW !== w || this.texH !== h) {   // la sortie a changé de taille : nouvelle définition à partir de cette image
+      this.texW = this.el.width = w; this.texH = this.el.height = h;
+      for (let i = 0; i < 4; i++) {
+        gl.activeTexture(gl.TEXTURE0 + i);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, i === 1 || i === 2 ? cw : w, i === 1 || i === 2 ? ch : h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, null);
+      }
+      gl.viewport(0, 0, w, h);
+    }
     const ab = buf.buffer, o = buf.byteOffset;
     const planes = [[0, w, h], [w * h, cw, ch], [w * h + cw * ch, cw, ch]];
     if (this.alpha) planes.push([w * h + 2 * cw * ch, w, h]);
@@ -469,25 +500,29 @@ class FfPlayer {
 
   /* ---------- Décodeurs ffmpeg ---------- */
   spawnDecoder(start, len) {
-    const d = { vq: [], free: [], cur: null, fill: 0, stash: null, frameCount: 0, vEOF: !this.hasVideo,
+    const d = { abs: start, len: len ?? this.passLen, w: this.w, h: this.h, frameSize: this.frameSize, aReal: 0, aTot: 0, vq: [], free: [], cur: null, fill: 0, stash: null, frameCount: 0, vEOF: !this.hasVideo,
                 aq: [], aBytes: 0, aLeft: null, aEOF: !this.hasAudio, base: null, procs: [], killed: false };
-    const t = (len ?? this.passLen).toFixed(3);
+    const t = d.len.toFixed(3);
     const head = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-ss', start.toFixed(3), '-i', this.cue.path, '-t', t];
     if (this.hasVideo) {
       const pf = this.alpha ? 'yuva420p' : 'yuv420p';
       // Préchargement : 2 images suffisent (le reste arrive au GO), pour ne pas gêner la vidéo à l'antenne
       d.alloc = this.playing ? this.poolSize : 2;
-      for (let i = 0; i < d.alloc; i++) d.free.push(Buffer.allocUnsafeSlow(this.frameSize));
+      for (let i = 0; i < d.alloc; i++) d.free.push(Buffer.allocUnsafeSlow(d.frameSize));
+      // Sources RVB (Animation, PNG…) : conversion avec la même matrice que celle de l'affichage
+      const rgb = /^(rgb|bgr|gbr|argb|abgr|0rgb|0bgr|pal8|x2rgb|x2bgr)/.test((this.cue.meta && this.cue.meta.pixfmt) || '');
       const args = [...head, '-map', '0:v:0', '-an', '-sn', '-dn',
-        '-vf', `scale=${this.w}:${this.h}:flags=bicubic,format=${pf}`, '-f', 'rawvideo', '-pix_fmt', pf, 'pipe:1'];
-      const p = this.run(d, args);
+        '-vf', `scale=${this.w}:${this.h}:flags=bicubic${rgb ? ':out_color_matrix=' + (this.hd ? 'bt709' : 'bt601') : ''},format=${pf}`,
+        // cadence imposée : l'horloge compte les images à this.fps (fichiers à cadence variable, téléphones, captures d'écran)
+        '-r', String(this.fps), '-f', 'rawvideo', '-pix_fmt', pf, 'pipe:1'];
+      const p = this.run(d, args, true);
       d.vproc = p;
       p.stdout.on('data', c => this.onVData(d, c));
-      p.stdout.on('end', () => { d.vEOF = true; });
+      p.stdout.on('end', () => { d.cur = null; d.vEOF = true; });   // une image incomplète en fin de fichier est abandonnée
     }
     if (this.hasAudio) {
-      const args = [...head, '-map', '0:a:0', '-vn', '-sn', '-dn', '-ac', '2', '-ar', String(actx.sampleRate), '-f', 'f32le', 'pipe:1'];
-      const p = this.run(d, args);
+      const args = [...head, '-map', '0:a:0', '-vn', '-sn', '-dn', '-af', 'aresample=async=1:first_pts=0', '-ac', '2', '-ar', String(actx.sampleRate), '-f', 'f32le', 'pipe:1'];
+      const p = this.run(d, args, !this.hasVideo);
       d.aproc = p;
       p.stdout.on('data', c => this.onAData(d, c));
       p.stdout.on('end', () => { d.aEOF = true; this.pumpAudio(); });
@@ -496,7 +531,7 @@ class FfPlayer {
     return d;
   }
 
-  run(d, args) {
+  run(d, args, main) {
     const p = spawn(FFMPEG, args, { windowsHide: true });
     setPrio(p, this.playing);
     d.procs.push(p);
@@ -504,7 +539,7 @@ class FfPlayer {
     p.stderr.on('data', x => { err = (err + x).slice(-800); });
     p.on('error', e => this.fail('ffmpeg : ' + e.message));
     p.on('close', code => {
-      if (code && !d.killed && !this.destroyed && d.frameCount === 0 && this.hasVideo) {
+      if (code && main && !d.killed && !this.destroyed && (this.hasVideo ? d.frameCount : d.aReal) === 0) {
         this.fail(T('Décodage impossible : ') + (err.trim().split('\n').pop() || T('erreur ffmpeg')));
       }
     });
@@ -519,10 +554,10 @@ class FfPlayer {
         d.fill = 0;
         if (!d.cur) { d.stash = chunk.subarray(off); d.vproc.stdout.pause(); return; }
       }
-      const n = Math.min(chunk.length - off, this.frameSize - d.fill);
+      const n = Math.min(chunk.length - off, d.frameSize - d.fill);
       chunk.copy(d.cur, d.fill, off, off + n);
       d.fill += n; off += n;
-      if (d.fill === this.frameSize) { d.vq.push({ buf: d.cur, idx: d.frameCount++ }); d.cur = null; }
+      if (d.fill === d.frameSize) { d.vq.push({ buf: d.cur, idx: d.frameCount++ }); d.cur = null; }
     }
   }
 
@@ -542,7 +577,7 @@ class FfPlayer {
     if (usable) {
       const ab = chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + usable);
       d.aq.push(ab);
-      d.aBytes += usable;
+      d.aBytes += usable; d.aReal += usable / 8;
     }
     this.pumpAudio();
   }
@@ -558,7 +593,12 @@ class FfPlayer {
       if (d.aq.length) {
         const ab = d.aq.shift();
         d.aBytes -= ab.byteLength;
-        this.aPushed += ab.byteLength / 8;
+        this.aPushed += ab.byteLength / 8; d.aTot += ab.byteLength / 8;
+        this.node.port.postMessage({ chunk: ab, gen: this.gen }, [ab]);
+      } else if (d.aEOF && this.padLeft(d) > 0) {
+        // Son plus court que l'image : complété par du silence, l'horloge ne s'arrête pas et les boucles restent calées
+        const n = Math.min(4800, this.padLeft(d)), ab = new ArrayBuffer(n * 8);
+        this.aPushed += n; d.aTot += n;
         this.node.port.postMessage({ chunk: ab, gen: this.gen }, [ab]);
       } else if (d.aEOF) {
         d.aEnd = this.aPushed;
@@ -579,7 +619,26 @@ class FfPlayer {
     }
   }
 
+  padLeft(d) {
+    if (!this.hasVideo) return 0;
+    const sr = actx.sampleRate, frames = Math.ceil(d.frameCount / this.fps * sr);
+    const want = d.vEOF ? (this.known ? Math.min(frames, Math.ceil(d.len * sr)) : frames) : this.known ? Math.ceil(d.len * sr) : Infinity;
+    return Math.max(0, want - d.aTot);
+  }
+
+  // Moteur audio arrêté (carte son disparue) : l'image continue sur l'horloge système, puis se recale au retour du son
+  checkStall() {
+    if (!this.playing || !this.node || this.audioDone || this.stalled) return;
+    if (++this.stallTicks > 20 && performance.now() - this.aReportW > 800) this.stalled = { acc: this.lastAudioT, start: performance.now() };
+  }
+  stalledEnd() {
+    const t = this.time;
+    this.stalled = null;
+    if (this.playing && !this.ended) this.seekTo(t);
+  }
+
   clock() {
+    if (this.stalled) return this.stalled.acc + (this.playing ? (performance.now() - this.stalled.start) / 1000 : 0);
     if (this.hasAudio && !this.audioDone) {
       const sr = actx.sampleRate;
       let f = this.aConsumed;
@@ -596,22 +655,24 @@ class FfPlayer {
     if (this.destroyed || this.glFail) return;
     const d = this.decoders[0];
     if (!d) return;
-    const T = this.clock();
+    this.checkStall();
+    const now = this.clock();
     if (this.hasVideo) {
       if (d.base === null && !this.hasAudio) d.base = 0;
       const base = d.base === null ? 0 : d.base;
       let show = null;
-      while (d.vq.length && (base + d.vq[0].idx / this.fps <= T + 0.004 || !this.firstFrame)) {
+      while (d.vq.length && (base + d.vq[0].idx / this.fps <= now + 0.004 || !this.firstFrame)) {
         if (show) { this.release(d, show.buf); this.dropped = (this.dropped || 0) + 1; }
         show = d.vq.shift();
         if (!this.firstFrame) break;
       }
       if (show) {
-        this.upload(show.buf);
+        this.upload(d, show.buf);
         this.release(d, show.buf);
         if (!this.firstFrame) { this.firstFrame = true; this._ready(); }
       }
-      if (d.vEOF && !d.vq.length && !d.cur && T >= base + d.frameCount / this.fps) {
+      if (d.vEOF && !d.vq.length && !d.cur && now >= base + d.frameCount / this.fps &&
+          (!this.hasAudio || (d.aEOF && !d.aq.length && now >= base + d.aReal / actx.sampleRate - 0.06))) {
         if (d.frameCount === 0 && !d.killed) { this.fail(T('Aucune image décodée')); return; }
         this.passEnded();
         return;
@@ -620,17 +681,22 @@ class FfPlayer {
       this.passEnded();
       return;
     }
+    // Point de sortie avancé pendant la lecture
+    if (this.playing && this.shortened && this.time >= this.passLen - 0.01) { this.shortened = false; this.passEnded(); return; }
     // Préchargement de la passe suivante pour une boucle sans coupure
-    if (this.looping && this.decoders.length === 1 && T >= (d.base || 0) + this.passLen - (d.offset || 0) - 2.5) {
+    if (this.looping && this.known && this.decoders.length === 1 && now >= (d.base || 0) + d.len - 2.5) {
       this.decoders.push(this.spawnDecoder(this.start));
     }
   }
 
   passEnded() {
+    this.endT = this.time;
     const d = this.decoders.shift();
     this.killDecoder(d);
     this.aQueue = this.aQueue.filter(x => x !== d);
     if (this.looping) {
+      // Rien de lisible : ne pas relancer ffmpeg sans fin
+      if (!(this.hasVideo ? d.frameCount : d.aReal)) { this.ended = true; this.fail(T('Aucune image décodée')); return; }
       if (!this.decoders.length) this.decoders.push(this.spawnDecoder(this.start));
       const n = this.decoders[0];
       if (n.base === null && !this.hasAudio) n.base = (d.base || 0) + d.frameCount / this.fps;
@@ -649,29 +715,33 @@ class FfPlayer {
 
   get time() {
     const d = this.decoders[0];
+    if (this.ended && !d) return this.endT || 0;   // cue figé : dernière position, y compris après une avance dans le cue
     const base = d && d.base !== null ? d.base : 0;
-    return Math.max(0, Math.min(this.passLen, this.clock() - base + ((d && d.offset) || 0)));
+    return Math.max(0, Math.min(this.passLen, this.clock() - base + (d ? d.abs - this.start : 0)));
   }
-  get duration() { return this.passLen; }
+  get duration() { return this.known ? this.passLen : 0; }
   get paused() { return !this.playing; }
   setLooping(v) { this.looping = !!v; if (!v && this.decoders.length > 1) this.decoders.splice(1).forEach(x => { this.killDecoder(x); this.aQueue = this.aQueue.filter(y => y !== x); }); }
 
   play() {
     if (this.ended) return;
-    if (!this.playing) { this.wall.start = performance.now(); }
+    if (!this.playing) { this.wall.start = this.aReportW = performance.now(); this.stallTicks = 0; if (this.stalled) this.stalled.start = this.wall.start; }
     this.playing = true;
     // À l'antenne : priorité haute et tampon complet
     for (const d of this.decoders) { d.procs.forEach(p => setPrio(p, true)); this.topUp(d); }
     if (this.node) { audioCtx(); this.node.port.postMessage({ cmd: 'play' }); }
   }
   pause() {
-    if (this.playing) this.wall.acc += (performance.now() - this.wall.start) / 1000;
+    if (this.playing) {
+      this.wall.acc += (performance.now() - this.wall.start) / 1000;
+      if (this.stalled) this.stalled.acc += (performance.now() - this.stalled.start) / 1000;
+    }
     this.playing = false;
-    if (this.node) this.node.port.postMessage({ cmd: T('pause') });
+    if (this.node) this.node.port.postMessage({ cmd: 'pause' });
   }
   topUp(d) {
     if (!this.hasVideo || d.killed) return;
-    while ((d.alloc || 0) < this.poolSize) { d.free.push(Buffer.allocUnsafeSlow(this.frameSize)); d.alloc = (d.alloc || 0) + 1; }
+    while ((d.alloc || 0) < this.poolSize) { d.free.push(Buffer.allocUnsafeSlow(d.frameSize)); d.alloc = (d.alloc || 0) + 1; }
     if (d.stash) { const s = d.stash; d.stash = null; this.onVData(d, s); if (!d.stash && d.vproc) d.vproc.stdout.resume(); }
   }
   resetPipeline() {
@@ -681,7 +751,7 @@ class FfPlayer {
     if (this.node) this.node.port.postMessage({ cmd: 'reset', gen: this.gen });
     this.aPushed = 0; this.aConsumed = 0; this.aStarved = true; this.lastAudioT = 0;
     this.audioDone = !this.hasAudio;
-    this.ended = false;
+    this.ended = false; this.stalled = null; this.shortened = false;
     this.wall = { acc: 0, start: performance.now() };
   }
   restart() { this.seek(this.start); this.play(); }
@@ -697,13 +767,12 @@ class FfPlayer {
     this.resetPipeline();
     this.playing = false;
     const d = this.spawnDecoder(this.start + t, this.passLen - t);
-    d.offset = t;
     this.decoders.push(d);
     if (was) this.play();
   }
   setVolume(x) {
     if (!this.gainNode) return;
-    const v = clamp01(x);
+    const v = clampVol(x);
     if (Math.abs(v - this.volume) < 0.002) return;
     this.volume = v;
     this.gainNode.gain.setTargetAtTime(v, actx.currentTime, 0.012);
@@ -715,17 +784,38 @@ class FfPlayer {
     const changed = sIn !== (this.cue.in || 0) || sOut !== (this.cue.out || 0);
     this.cue = cue;
     if (changed) {
-      const m = cue.meta || {};
-      this.passLen = Math.max(0.04, ((sOut > 0 ? Math.min(sOut, m.duration || sOut) : m.duration) || 0) - sIn);
-      if (!this.playing) { this.start = sIn; this.seek(sIn); } else this.start = sIn;
+      if (!this.playing) { this.start = sIn; this.setLength(cue); if (!this.ended) this.seek(sIn); return; }
+      // À l'antenne : le nouveau point de sortie s'applique tout de suite
+      const abs = this.start + this.time, d = this.decoders[0];
+      this.start = sIn; this.setLength(cue);
+      const end = sIn + this.passLen;
+      if (abs < sIn || this.looping || (d && d.abs + d.len < end - 0.02)) this.seekTo(Math.max(0, abs - sIn));
+      else this.shortened = !!d && d.abs + d.len > end + 0.02;
     }
   }
-  fail(msg) { if (!this.failed) { this.failed = true; this.onError && this.onError(msg); } }
+  // La sortie a changé de taille (passage en plein écran…) : décoder à la bonne définition
+  resize(w, h) {
+    if (!this.hasVideo || (w === this.w && h === this.h)) return;
+    const t = this.time, ended = this.ended;
+    if (ended) return;
+    this.setSize(w, h);
+    this.seekTo(t);
+  }
+  fail(msg) { this._ready(); if (!this.failed) { this.failed = true; this.onError && this.onError(msg); } }
   destroy() {
     this.destroyed = true;
     this.decoders.forEach(d => this.killDecoder(d));
     this.decoders = [];
-    if (this.node) { try { this.node.port.postMessage({ cmd: T('pause') }); this.node.disconnect(); this.gainNode.disconnect(); } catch {} }
+    if (this.node) {
+      // Sans arrêt explicite, chaque cue joué resterait en mémoire (son et images en attente) jusqu'à la fermeture
+      try {
+        this.node.port.onmessage = null;
+        this.node.port.postMessage({ cmd: 'end' });
+        this.node.disconnect(); this.fx.output.disconnect(); this.gainNode.disconnect();
+      } catch {}
+      this.node = null;
+    }
+    this.aQueue = [];
     if (this.gl) { const ext = this.gl.getExtension('WEBGL_lose_context'); if (ext) ext.loseContext(); }
     if (this.el) this.el.remove();
   }
@@ -824,6 +914,7 @@ function clearLayer(L) {
   L.token = ++tokenSeq;
   setOpacity(L, 0, 0);
   L.role = 'idle'; L.cue = null; L.gain = 0; L.gTo = 0; L.gDur = 0; L.ended = false; L.pass = 0;
+  L.live = false; L.hold = false; L.fading = false;
 }
 
 const sameMedia = (a, b) => !!(a && b && a.id === b.id && a.url === b.url && a.engine === b.engine && !!a.muted === !!b.muted);
@@ -846,6 +937,7 @@ function createPlayer(L, cue) {
   // Fond noir derrière la vidéo (bandes noires), sauf pour les médias transparents et le son seul
   const transparent = cue.type === 'audio' || cue.engine === 'countdown' || (cue.engine === 'ff' && cue.meta && cue.meta.alpha) ||
                       (cue.type === 'image' && /\.(png|gif|webp)$/i.test(cue.path || ''));
+  L.transparent = transparent;
   L.el.style.background = transparent ? 'transparent' : '#000';
   if (p.el) L.el.append(p.el);
   p.setSink(sinkId);
@@ -877,7 +969,8 @@ function waitReady(p, ms) {
 /* ---------- Commandes ---------- */
 let preloadJob = null, pendingPreload = null, preloadWhilePlaying = false;
 // Une vidéo est-elle en train de jouer sur cette sortie ? (ouvrir un nouveau décodeur pendant ce temps peut faire saccader l'image)
-const busy = () => layers.some(l => (l.role === 'active' && !l.ended && l.player && !l.player.paused) || l.role === 'out');
+const busy = () => layers.some(l => l.cue && !['image', 'countdown'].includes(l.cue.engine) &&
+  ((l.role === 'active' && !l.ended && l.player && !l.player.paused) || l.role === 'out'));
 function preload(cue) {
   if (preloadJob) { cancelIdleCallback(preloadJob); preloadJob = null; }
   // Pendant la lecture, le préchargement attend que la sortie soit libre (fin, noir ou pause)
@@ -899,6 +992,8 @@ function doPreload(cue) {
 async function go(cue) {
   if (preloadJob) { cancelIdleCallback(preloadJob); preloadJob = null; }
   if (pendingPreload && pendingPreload.id === cue.id) pendingPreload = null;
+  // GO très rapprochés : un cue lancé juste avant et pas encore affiché est abandonné
+  layers.forEach(l => { if ((l.role === 'active' || l.role === 'out') && !l.live) clearLayer(l); });
   let L = layers.find(l => l.role === 'preload' && sameMedia(l.cue, cue));
   if (L) { L.cue = cue; L.player.update(cue); layout(L); }
   else {
@@ -908,25 +1003,29 @@ async function go(cue) {
     createPlayer(L, cue);
   }
   const fade = Math.max(0, Number(cue.fade) || 0);
-  const prev = layers.filter(l => l.role === 'active' && l !== L);
   const token = L.token = ++tokenSeq;
   clearTimers(L);
+  layers.forEach(l => { if (l.role === 'active' && l !== L) l.role = 'out'; });
   L.role = 'active'; L.ended = false; L.pass = 0; L.fadeInDone = false; L.env = cue.afIn > 0 ? 0 : 1;
+  L.live = false; L.hold = false; L.fading = false;
   L.el.style.zIndex = ++zTop;
   setOpacity(L, 0, 0);
   L.gain = 0; L.gTo = 0; L.gDur = 0;
   if (L.player.setLooping) L.player.setLooping(passes(cue) > 1);
-  prev.forEach(P => { P.role = 'out'; });
 
-  await waitReady(L.player, 1500);
-  if (L.token !== token) return;
-  L.player.play();
+  await waitReady(L.player, 3000);   // l'image précédente reste affichée tant que la nouvelle n'est pas prête
+  if (L.token !== token || L.role !== 'active') return;
+  L.live = true;
+  if (!L.hold) L.player.play();
   setOpacity(L, 1, fade);
   tweenGain(L, 1, fade);
-  prev.forEach(P => {
-    if (P.role !== 'out') return;
-    const t = P.token;
+  // Tout ce qui était à l'antenne et ne disparaît pas déjà s'efface, y compris après plusieurs GO rapprochés
+  layers.filter(P => P !== L && P.role === 'out' && !P.fading).forEach(P => {
+    const t = P.token = ++tokenSeq;
+    P.fading = true;
+    clearTimers(P);
     tweenGain(P, 0, fade);
+    if (L.transparent) setOpacity(P, 0, fade);   // rien ne la recouvre : l'image précédente se fond elle aussi
     later(P, fade * 1000 + 80, () => { if (P.token === t && P.role === 'out') clearLayer(P); });
   });
 }
@@ -938,7 +1037,8 @@ function black(fade, only) {
     L.role = 'out';
     clearTimers(L);
     const t = L.token = ++tokenSeq;
-    if (fade > 0) {
+    if (fade > 0 && L.live) {
+      L.fading = true;
       setOpacity(L, 0, fade);
       tweenGain(L, 0, fade);
       later(L, fade * 1000 + 80, () => { if (L.token === t) clearLayer(L); });
@@ -948,7 +1048,9 @@ function black(fade, only) {
 
 function setPaused(paused, noRestart) {
   layers.filter(l => l.role === 'active').forEach(L => {
+    L.hold = !!paused;
     if (paused) L.player.pause();
+    else if (!L.live) return;   // encore en chargement : partira tout seul
     else if (L.ended && noRestart) return;
     else if (L.ended) { L.ended = false; L.pass = 0; L.fadeInDone = false; if (L.player.setLooping) L.player.setLooping(passes(L.cue) > 1); L.player.restart(); }
     else L.player.play();
@@ -1002,24 +1104,29 @@ function envelope(L, pd) {
   return clamp01(e);
 }
 
+function frameLayer(L, now) {
+  const p = L.player;
+  if (!p) return;
+  if (p.tick) p.tick();
+  if (L.gDur) {
+    const k = Math.min(1, (now - L.gT0) / L.gDur);
+    L.gain = L.gFrom + (L.gTo - L.gFrom) * k;
+    if (k >= 1) L.gDur = 0;
+  }
+  if (L.role === 'active' && !L.ended && L.cue) {
+    const c = L.cue, pd = passDuration(L);
+    if (c.engine === 'html' && c.out > 0 && pd > 0 && !p.paused && p.time >= pd - 0.02) onPlayerEnded(L);
+    else if (c.engine === 'image' && c.dur > 0 && p.time >= c.dur) onPlayerEnded(L);
+    if (L.player) L.env = envelope(L, pd);
+  }
+  if (L.player && L.cue) L.player.setVolume(L.gain * L.env * (L.cue.vol ?? 100) / 100 * master);
+}
+
 function frame() {
   const now = performance.now();
   for (const L of layers) {
-    const p = L.player;
-    if (!p) continue;
-    if (p.tick) p.tick();
-    if (L.gDur) {
-      const k = Math.min(1, (now - L.gT0) / L.gDur);
-      L.gain = L.gFrom + (L.gTo - L.gFrom) * k;
-      if (k >= 1) L.gDur = 0;
-    }
-    if (L.role === 'active' && !L.ended && L.cue) {
-      const c = L.cue, pd = passDuration(L);
-      if (c.engine === 'html' && c.out > 0 && pd > 0 && !p.paused && p.time >= pd - 0.02) onPlayerEnded(L);
-      else if (c.engine === 'image' && c.dur > 0 && p.time >= c.dur) onPlayerEnded(L);
-      if (L.player) L.env = envelope(L, pd);
-    }
-    if (L.player && L.cue) L.player.setVolume(L.gain * L.env * (L.cue.vol ?? 100) / 100 * master);
+    // Une erreur sur un calque ne doit jamais arrêter les autres ni la boucle d'affichage
+    try { frameLayer(L, now); } catch (e) { const k = String(e && e.message || e); if (!errOnce.has(k)) { errOnce.add(k); toControl({ type: 'oerror', msg: k }); } }
   }
   requestAnimationFrame(frame);
 }
@@ -1027,6 +1134,7 @@ requestAnimationFrame(frame);
 
 /* ---------- Statut envoyé à la régie ---------- */
 setInterval(() => {
+  if (actx && actx.state === 'suspended') actx.resume().catch(() => {});
   if (pendingPreload && !busy()) { const c = pendingPreload; pendingPreload = null; preload(c); }
   const act = layers.filter(l => l.role === 'active' && l.player && l.cue);
   const L = act.sort((a, b) => (+b.el.style.zIndex) - (+a.el.style.zIndex))[0];
@@ -1034,7 +1142,7 @@ setInterval(() => {
   const n = passes(L.cue);
   toControl({
     type: 'status', cueId: L.cue.id, time: L.player.time, duration: passDuration(L),
-    paused: L.player.paused && !L.ended, ended: L.ended, pass: L.pass, passes: isFinite(n) ? n : -1,
+    paused: (L.live ? L.player.paused : !!L.hold) && !L.ended, ended: L.ended, pass: L.pass, passes: isFinite(n) ? n : -1,
     gr: L.player.fx && L.cue.fx && L.cue.fx.comp && L.cue.fx.comp.on ? L.player.fx.comp.reduction : null,
     lvl: levels()
   });
@@ -1058,11 +1166,24 @@ function refreshTest() {
   if (!t.classList.contains('on')) return;
   const r = window.devicePixelRatio || 1;
   document.getElementById('testInfo').innerHTML =
-    `${OUT_NAME}<br>${Math.round(innerWidth * r)} × ${Math.round(innerHeight * r)} px · ${hz || '…'} Hz`;
+    `${OUT_NAME.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}<br>${Math.round(innerWidth * r)} × ${Math.round(innerHeight * r)} px · ${hz || '…'} Hz`;
 }
 function setTest(on) { document.getElementById('test').classList.toggle('on', !!on); refreshTest(); }
 
-window.addEventListener('resize', () => { layers.forEach(layout); refreshTest(); });
+let resizeT = null;
+window.addEventListener('resize', () => {
+  layers.forEach(layout); refreshTest();
+  clearTimeout(resizeT);
+  resizeT = setTimeout(resizeDecoders, 300);
+});
+// Un cue ffmpeg est décodé à la taille de la sortie : à refaire si la fenêtre passe en plein écran
+function resizeDecoders() {
+  for (const L of layers) {
+    if (!L.player || !L.cue || L.cue.engine !== 'ff' || !L.player.resize) continue;
+    const z = decodeSize(L.cue);
+    if (z.w) { L.player.resize(z.w, z.h); layout(L); }
+  }
+}
 
 /* ---------- Correction de trapèze : homographie des 4 coins ---------- */
 let warp = null;
@@ -1113,7 +1234,7 @@ api.onCmd(m => {
         if (L.role !== 'active' || !L.cue || L.cue.id !== m.cueId || !L.player.seekTo) return;
         L.player.seekTo(Math.max(0, +m.t || 0));
         L.fadeInDone = true;
-        if (L.ended) { L.ended = false; L.player.play(); }
+        if (L.ended) { L.ended = false; L.hold = false; L.player.play(); }
       });
       break;
     case 'go': go(m.cue); break;

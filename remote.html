@@ -211,7 +211,11 @@ let S = null, lastOk = 0, view = 'list', toastT = 0, listSig = '';
 
 function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 1600); }
 async function api(path) {
-  const r = await fetch(path + (path.includes('?') ? '&' : '?') + 'pin=' + encodeURIComponent(pin), { cache: 'no-store' });
+  // Sans réponse en 2,5 s (Wi-Fi perdu) : on abandonne, un GO ne doit pas partir bien plus tard
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 2500);
+  let r;
+  try { r = await fetch(path + (path.includes('?') ? '&' : '?') + 'pin=' + encodeURIComponent(pin), { cache: 'no-store', signal: c.signal }); }
+  finally { clearTimeout(t); }
   if (r.status === 401) { showPin(T('Code PIN incorrect')); throw new Error('pin'); }
   if (r.status === 429) { showPin(T("Trop d'essais : patienter une minute")); throw new Error('wait'); }
   return r.json();
@@ -227,14 +231,18 @@ async function cmd(action, arg) {
 }
 
 let busy = false;
+function showLost() {
+  const lost = Date.now() - lastOk > 2500 && $('pinBox').hidden;
+  $('lost').hidden = !lost; $('dot').classList.toggle('off', lost);
+}
 async function poll() {
+  showLost();
   if (busy || !$('pinBox').hidden) return;
   busy = true;
   try { S = await api('/api/state'); lastOk = Date.now(); if (S.lang && S.lang !== lang) { lang = S.lang; translate(); listSig = ''; } render(); }
   catch {}
   finally { busy = false; }
-  const lost = Date.now() - lastOk > 2500 && $('pinBox').hidden;
-  $('lost').hidden = !lost; $('dot').classList.toggle('off', lost);
+  showLost();
 }
 setInterval(poll, 300);
 
@@ -274,7 +282,7 @@ function render() {
 }
 function renderCues() {
   const cues = S.cues || [], nxNum = S.next ? S.next.num : -1;
-  const sig = view + '|' + nxNum + '|' + cues.map(c => c.num + c.name + c.color + c.playing + c.section + (c.note || '')).join('/');
+  const sig = view + '|' + nxNum + '|' + cues.map(c => c.num + c.name + c.color + c.playing + c.section + (c.note || '') + '|' + (c.dur || 0)).join('/');
   if (sig === listSig) return;
   listSig = sig;
   if (!cues.length) { $('cueList').innerHTML = `<div class="empty">${esc(T('Aucun cue'))}</div>`; return; }

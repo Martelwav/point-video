@@ -31,7 +31,7 @@
 
   const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false,
     preserveDrawingBuffer: false, powerPreference: 'high-performance' });
-  if (!gl) { console.error('Mapping : WebGL indisponible'); return; }
+  if (!gl) { console.error('Mapping : WebGL indisponible'); canvas.remove(); warpEl.style.opacity = ''; return; }   // au moins l'image non déformée
   const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
 
   const compile = (vs, fs) => {
@@ -259,6 +259,15 @@
   }
 
   /* ---------- Rendu ---------- */
+  let blackT = null;
+  function blackTex() {
+    if (!blackT) {
+      blackT = newTex();
+      gl.bindTexture(gl.TEXTURE_2D, blackT);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    }
+    return blackT;
+  }
   function drawQuad(tex, dst, uvr, alpha) {
     gl.useProgram(QUAD.p);
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
@@ -314,7 +323,15 @@
       // recadrage du cue (clip-path inset en %)
       const m = /inset\(([\d.]+)% ([\d.]+)% ([\d.]+)% ([\d.]+)%\)/.exec(s.clipPath || '');
       const [ct, cr2, cb, cl] = m ? m.slice(1).map(v => +v / 100) : [0, 0, 0, 0];
-      drawQuad(t.tex, [x + w * cl, y + h * ct, w * (1 - cl - cr2), h * (1 - ct - cb)], [cl, ct, 1 - cl - cr2, 1 - ct - cb], a);
+      const mx = x + w * cl, my = y + h * ct, mw = w * (1 - cl - cr2), mh = h * (1 - ct - cb);
+      // Bandes noires autour d'un média opaque : le fond et le cue précédent ne doivent pas apparaître sur les côtés
+      if (/^(#000|black|rgb\(0, 0, 0\))/.test(layerEl.style.background)) {
+        const bar = (bx, by, bw, bh) => { if (bw > 0.5 && bh > 0.5) drawQuad(blackTex(), [bx, by, bw, bh], [0, 0, 1, 1], a); };
+        const x0 = Math.max(0, mx), x1 = Math.min(cw, mx + mw);
+        bar(0, 0, mx, ch); bar(mx + mw, 0, cw - mx - mw, ch);
+        bar(x0, 0, x1 - x0, my); bar(x0, my + mh, x1 - x0, ch - my - mh);
+      }
+      drawQuad(t.tex, [mx, my, mw, mh], [cl, ct, 1 - cl - cr2, 1 - ct - cb], a);
     }
   }
 

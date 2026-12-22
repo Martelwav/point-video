@@ -729,6 +729,13 @@
     "Lecteur média 2 (clé)": "Media player 2 (key)",
     "Multi-source": "Multi-source",
     "Source ": "Source ",
+    // ---- 3.2.1
+    'Affichage vidéo impossible (carte graphique)': 'Video display failed (graphics card)',
+    '« {0} » : début ou fin au-delà du fichier, réglage effacé': '“{0}”: start or end beyond the file, setting cleared',
+    '« {0} » fait planter la sortie à répétition : il n\'est plus relancé automatiquement. Passer à un autre cue.': '“{0}” keeps crashing the output: it is no longer restarted automatically. Move on to another cue.',
+    'Régie rechargée': 'Control window reloaded',
+    'La fenêtre de régie a rencontré un problème et vient d\'être rechargée. Les sorties n\'ont pas été interrompues.': 'The control window ran into a problem and has just been reloaded. The outputs were not interrupted.',
+    'à {0}': 'at {0}',
     // ---- Muet master
     "MUET": "MUTE",
     "Cliquer pour couper / rétablir le son (muet)": "Click to mute / unmute",

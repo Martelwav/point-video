@@ -76,12 +76,12 @@ class GoStream extends EventEmitter {
       if (this.sock !== s) return;
       this.connected = true; this.lastRx = Date.now(); s.setTimeout(0);
       this.emit('connected');
-      this.sendMany(['deviceType', 'deviceName', 'inputList', 'audioMixerInputSourceList', 'pgmIndex', 'pvwIndex'].map(id => ({ id, type: 'get' })));
+      this.sendMany(['deviceType', 'deviceName', 'inputList', 'audioMixerInputSourceList', 'pgmIndex', 'pvwIndex'].map(id => ({ id, type: 'get' }))).catch(() => {});
       clearInterval(this.ping);
       // Lien vivant : une question toutes les 5 s ; sans réponse depuis 15 s, on reconnecte
       this.ping = setInterval(() => {
         if (Date.now() - this.lastRx > 15000) { s.destroy(new Error('plus de réponse')); return; }
-        this.send({ id: 'pgmIndex', type: 'get' });
+        this.send({ id: 'pgmIndex', type: 'get' }).catch(() => {});
       }, 5000);
     });
     s.on('data', d => {

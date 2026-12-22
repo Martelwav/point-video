@@ -196,9 +196,14 @@ function placeMapping() {
   const o = outputs.get('map');
   if (!o || o.win.isDestroyed()) return;
   const lay = mappingLayout(), win = o.win;
-  setFull(win, false);
-  if (isMac) win.setSimpleFullScreen(false);
-  win.setBounds(lay.bounds);
+  const b = win.getBounds(), key = JSON.stringify(lay.bounds);
+  const there = o.placed === key && (lay.span ? b.x === lay.bounds.x && b.y === lay.bounds.y && b.width === lay.bounds.width && b.height === lay.bounds.height : onScreen(b));
+  o.placed = key;
+  if (!there) {
+    setFull(win, false);
+    if (isMac) win.setSimpleFullScreen(false);
+    win.setBounds(lay.bounds);
+  }
   win.setAlwaysOnTop(lay.span, 'screen-saver');
   // Aperçu en fenêtre (aucun projecteur sur un écran) : on peut la déplacer en la faisant glisser
   win.setMovable(!lay.span);
@@ -226,7 +231,7 @@ ipcMain.on('mapping-live', (_e, m) => {
   if (o && !o.win.isDestroyed()) {
     const lay = mappingLayout();
     const b = o.win.getBounds();
-    if (b.x !== lay.bounds.x || b.y !== lay.bounds.y || b.width !== lay.bounds.width || b.height !== lay.bounds.height) placeMapping();
+    if (o.placed !== JSON.stringify(lay.bounds) || (lay.span && (b.x !== lay.bounds.x || b.y !== lay.bounds.y || b.width !== lay.bounds.width || b.height !== lay.bounds.height))) placeMapping();
     else { send(o.win, 'cmd', { type: 'mapviews', views: lay.views }); send(o.win, 'cmd', { type: 'mapping', cfg: config.mapping }); }
   }
 });
@@ -309,8 +314,14 @@ function loadConfig() {
   } catch { /* première utilisation */ }
   sanitizeConfig();
 }
+// Écriture sûre : fichier temporaire puis renommage, jamais de fichier à moitié écrit (coupure de courant, plantage)
+function writeSafe(file, text) {
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, text, 'utf8');
+  fs.renameSync(tmp, file);
+}
 function saveConfig() {
-  try { fs.mkdirSync(path.dirname(configFile()), { recursive: true }); fs.writeFileSync(configFile(), JSON.stringify(config, null, 2)); } catch {}
+  try { fs.mkdirSync(path.dirname(configFile()), { recursive: true }); writeSafe(configFile(), JSON.stringify(config, null, 2)); } catch {}
 }
 function sanitizeConfig() {
   config.lang = config.lang === 'en' ? 'en' : config.lang === 'fr' ? 'fr' : null;
@@ -330,7 +341,7 @@ function sanitizeConfig() {
   if (!config.outputs.length) config.outputs = [{ id: 'o1', name: T('Sortie 1'), displayId: null, fullscreen: null }];
   const r = config.remote || {};
   const keys = {};
-  for (const a of ['prev', 'next', 'go', T('pause'), 'stop']) if (r.keys && typeof r.keys[a] === 'string' && r.keys[a]) keys[a] = r.keys[a].slice(0, 40);
+  for (const a of ['prev', 'next', 'go', 'pause', 'stop']) if (r.keys && typeof r.keys[a] === 'string' && r.keys[a]) keys[a] = r.keys[a].slice(0, 40);
   const w = r.web || {};
   config.remote = { keys, http: !!r.http, port: Math.max(1024, Math.min(65535, Number(r.port) || 7333)),
     web: { on: !!w.on, port: Math.max(1024, Math.min(65535, Number(w.port) || 8080)), pin: String(w.pin || '').replace(/\D/g, '').slice(0, 8) } };
@@ -346,7 +357,7 @@ function sanitizeConfig() {
   config.osc = { enabled: !!o.enabled, port: Math.max(1024, Math.min(65535, Number(o.port) || 8000)) };
   const m = config.midi || {};
   const map = {};
-  for (const k of ['prev', 'next', 'go', T('pause'), 'stop']) {
+  for (const k of ['prev', 'next', 'go', 'pause', 'stop']) {
     const x = m.map && m.map[k];
     if (x && ['note', 'cc'].includes(x.t)) map[k] = { t: x.t, ch: x.ch | 0, n: x.n | 0 };
   }
@@ -391,6 +402,9 @@ function setFull(win, on) {
   if (isMac) { if (win.isSimpleFullScreen() !== on) win.setSimpleFullScreen(on); }
   else win.setFullScreen(on);
 }
+const isFullNow = win => (isMac ? win.isSimpleFullScreen() : win.isFullScreen());
+const onScreen = b => screen.getAllDisplays().some(d => b.x + b.width / 2 >= d.bounds.x && b.x + b.width / 2 < d.bounds.x + d.bounds.width &&
+  b.y + b.height / 2 >= d.bounds.y && b.y + b.height / 2 < d.bounds.y + d.bounds.height);
 function placeOutput(id) {
   if (id === 'map') { placeMapping(); return; }
   const o = outputs.get(id);
@@ -398,8 +412,16 @@ function placeOutput(id) {
   const index = config.outputs.findIndex(c => c.id === id);
   const d = displayFor(o.cfg, Math.max(0, index));
   const win = o.win;
+  const full = isFull(o.cfg, d), key = full ? 'full:' + d.id + ':' + JSON.stringify(d.bounds) : 'win:' + d.id;
+  // Déjà au bon endroit : ne pas y toucher (sortir puis rentrer en plein écran ferait clignoter l'image à l'antenne,
+  // et une sortie en fenêtre déplacée à la main reviendrait à sa place de départ)
+  if (o.placed === key) {
+    const b = win.getBounds();
+    if (full ? isFullNow(win) && b.x === d.bounds.x && b.y === d.bounds.y && b.width === d.bounds.width && b.height === d.bounds.height : onScreen(b)) return;
+  }
+  o.placed = key;
   setFull(win, false);
-  if (isFull(o.cfg, d)) {
+  if (full) {
     win.setBounds(d.bounds);
     setFull(win, true);
   } else {
@@ -443,7 +465,7 @@ function createOutput(cfg) {
   });
   win.webContents.on('responsive', () => clearTimeout(win._hang));
   win.once('ready-to-show', () => {
-    win.showInactive();
+    if (!outputsHidden) win.showInactive();   // sorties masquées par Ctrl+Maj+F12 : elles le restent
     placeOutput(cfg.id);
     boostPlayback();
     noPeek(win);
@@ -457,6 +479,7 @@ function createOutput(cfg) {
 ipcMain.on('output-gpu-lost', e => {
   for (const [id, o] of outputs) if (!o.win.isDestroyed() && o.win.webContents === e.sender) { recoverOutput(id, 'gpu'); break; }
 });
+let crashes = [];
 function recoverOutput(id, reason) {
   const o = outputs.get(id);
   if (!o) return;
@@ -464,14 +487,17 @@ function recoverOutput(id, reason) {
   o.win.allowClose = true;
   try { o.win.destroy(); } catch {}
   outputs.delete(id);
-  const cfg = effOutputs().find(c => c.id === id);
-  if (cfg) createOutput(cfg);
   send(controlWin, 'status', { type: 'output-crashed', out: id, reason: String(reason || '') });
+  // Plantages à répétition (pilote graphique…) : on espace les relances pour laisser la régie utilisable
+  const now = Date.now();
+  crashes = crashes.filter(t => now - t < 60000); crashes.push(now);
+  const again = () => { const cfg = effOutputs().find(c => c.id === id); if (!quitting && cfg && !outputs.has(id)) createOutput(cfg); };
+  if (crashes.length > 5) setTimeout(again, 5000); else again();
 }
 
 function applyOutputs() {
   const wanted = new Set(effOutputs().map(o => o.id));
-  for (const [id, o] of outputs) {
+  for (const [id, o] of [...outputs]) {
     if (!wanted.has(id)) { stopNdi(id); o.win.allowClose = true; o.win.destroy(); outputs.delete(id); }
   }
   for (const cfg of effOutputs()) {
@@ -494,6 +520,17 @@ function displayList() {
 /* ====================================================================== */
 /*  Fenêtre de régie                                                       */
 /* ====================================================================== */
+// Modifications non enregistrées : demandé une seule fois, que l'on ferme la fenêtre ou que l'on quitte (Cmd+Q)
+let quitOk = false;
+function confirmQuit() {
+  if (quitOk || !dirty || !controlWin || controlWin.isDestroyed()) return true;
+  const r = dialog.showMessageBoxSync(controlWin, {
+    type: 'warning', buttons: [T('Quitter sans enregistrer'), T('Annuler')], defaultId: 1, cancelId: 1,
+    title: 'Point Vidéo', message: T('Le show contient des modifications non enregistrées.')
+  });
+  quitOk = r === 0;
+  return quitOk;
+}
 function createControl() {
   controlWin = new BrowserWindow({
     width: 1500, height: 940, minWidth: 1150, minHeight: 700,
@@ -526,13 +563,7 @@ function createControl() {
     }, 400);
   });
   controlWin.on('close', e => {
-    if (dirty) {
-      const r = dialog.showMessageBoxSync(controlWin, {
-        type: 'warning', buttons: [T('Quitter sans enregistrer'), T('Annuler')], defaultId: 1, cancelId: 1,
-        title: 'Point Vidéo', message: T('Le show contient des modifications non enregistrées.')
-      });
-      if (r !== 0) { e.preventDefault(); return; }
-    }
+    if (!confirmQuit()) { e.preventDefault(); return; }
     clearAutosave();
     quitting = true;
   });
@@ -560,6 +591,7 @@ function resolvedDisplays() {
   effOutputs().forEach((o, i) => { if (!o.map) r[o.id] = displayFor(o, i).id; });
   return r;
 }
+let lastMap = {}, lastStage = null;   // écran de chaque sortie avant un changement (alerte « écran débranché »)
 ipcMain.handle('get-config', () => ({ config, displays: displayList(), resolved: resolvedDisplays(), ffmpeg: !!ffmpegPath, platform: process.platform, beta: BETA, version: app.getVersion() }));
 ipcMain.on('to-stage', (_e, msg) => send(stageWin, 'cmd', msg));
 ipcMain.handle('set-config', (_e, c) => {
@@ -581,6 +613,7 @@ ipcMain.handle('set-config', (_e, c) => {
   applyPeer();
   const ak = JSON.stringify(config.atem) + simple();
   if (ak !== lastAtemKey) atemConnect();
+  lastMap = resolvedDisplays(); lastStage = stageDisplayId();
   return { config, displays: displayList(), resolved: resolvedDisplays(), warning };
 });
 ipcMain.handle('output-source-id', (_e, id) => {
@@ -615,6 +648,7 @@ ipcMain.handle('save-show', async (_e, { data, filePath, saveAs }) => {
   }
   const dir = path.dirname(p);
   data.cues.forEach(c => { c.rel = c.path ? path.relative(dir, c.path) : ''; });
+  if (data.settings && data.settings.backgrounds) data.settings.backgroundsRel = Object.fromEntries(Object.entries(data.settings.backgrounds).map(([k, v]) => [k, path.relative(dir, String(v))]));
   // Écriture sûre : fichier temporaire puis renommage (un show n'est jamais à moitié écrit),
   // et l'ancienne version est gardée en .bak
   try {
@@ -638,11 +672,19 @@ function readShow(p) {
     data.cues.forEach(c => {
       if (!c.path || fs.existsSync(c.path)) return;
       const tries = [];
-      if (c.rel) tries.push(path.resolve(dir, c.rel));
+      if (c.rel) tries.push(path.resolve(dir, String(c.rel)), path.resolve(dir, String(c.rel).replace(/\\/g, '/')));   // show fait sous Windows, ouvert sur Mac
       tries.push(path.join(dir, path.basename(String(c.path).replace(/\\/g, '/'))));
       const found = tries.find(t => fs.existsSync(t));
       if (found) c.path = found;
     });
+    // Images de fond : retrouvées à côté du show si le dossier a été déplacé
+    const bg = data.settings && data.settings.backgrounds;
+    if (bg && typeof bg === 'object') for (const k of Object.keys(bg)) {
+      if (typeof bg[k] !== 'string' || fs.existsSync(bg[k])) continue;
+      const rel = data.settings.backgroundsRel && data.settings.backgroundsRel[k], name = path.basename(bg[k].replace(/\\/g, '/'));
+      const f = [rel && path.resolve(dir, String(rel).replace(/\\/g, '/')), path.join(dir, name)].filter(Boolean).find(t => fs.existsSync(t));
+      if (f) bg[k] = f;
+    }
     return { filePath: p, data };
   } catch {
     return { error: T('Impossible de lire ce fichier show.') };
@@ -704,6 +746,13 @@ function ffmpegInfo(src) {
         info.pixfmt = pf ? pf[1] : '';
         const sz = /, (\d{2,5})x(\d{2,5})/.exec(v);
         if (sz) { info.w = +sz[1]; info.h = +sz[2]; }
+        // Pixels non carrés (HDV, DV, XDCAM) : largeur réelle à l'affichage. Vidéo de téléphone tournée : largeur et hauteur échangées
+        const sar = /SAR (\d+):(\d+)/.exec(v);
+        if (sar && +sar[1] > 0 && +sar[2] > 0 && sar[1] !== sar[2]) info.w = Math.round(info.w * sar[1] / sar[2] / 2) * 2;
+        const rot = lines.slice(lines.indexOf(v) + 1);
+        const stop = rot.findIndex(l => /Stream #/.test(l));
+        const dmx = /rotation of (-?[\d.]+) degrees/.exec(rot.slice(0, stop < 0 ? 40 : stop).join('\n'));
+        if (dmx && Math.abs(Math.abs(+dmx[1]) % 180 - 90) < 45) [info.w, info.h] = [info.h, info.w];
         const f = /([\d.]+) fps/.exec(v) || /([\d.]+) tbr/.exec(v);
         if (f) info.fps = EXACT_FPS[f[1]] || parseFloat(f[1]);
         info.alpha = /^(yuva|rgba|argb|bgra|abgr|gbrap|ya)/.test(info.pixfmt);
@@ -746,7 +795,7 @@ function frameAt(src, t, width) { return new Promise(resolve => {
   const isPreview = (width || 160) >= 300;
   if (isPreview && previewFrame) { try { previewFrame.kill('SIGKILL'); } catch {} previewFrame = null; }
   const args = ['-hide_banner', '-loglevel', 'error', '-ss', String(Math.max(0, t || 0)), '-i', src, '-frames:v', '1',
-    '-vf', `scale=${width || 160}:-2`, '-f', 'image2pipe', '-c:v', 'mjpeg', '-q:v', '5', 'pipe:1'];
+    '-vf', `scale=${width || 160}:trunc(${width || 160}/dar/2)*2`, '-f', 'image2pipe', '-c:v', 'mjpeg', '-q:v', '5', 'pipe:1'];
   const p = spawn(ffmpegPath, args, { windowsHide: true });
   setPid(p.pid, PRIO.PRIORITY_BELOW_NORMAL);
   if (isPreview) previewFrame = p;
@@ -776,12 +825,16 @@ const oldConvDir = src => path.join(path.dirname(src), 'RegiePlayback-convertis'
 function findCached(src) {
   try {
     const name = cacheName(src);
-    return [localConvDir(src), oldConvDir(src), userConvDir()].map(d => path.join(d, name)).find(f => fs.existsSync(f)) || null;
+    // Un fichier réexporté sous le même nom et avec la même taille ne doit pas reprendre l'ancienne copie
+    const m = fs.statSync(src).mtimeMs;
+    return [localConvDir(src), oldConvDir(src), userConvDir()].map(d => path.join(d, name))
+      .find(f => { try { return fs.statSync(f).mtimeMs >= m - 2000; } catch { return false; } }) || null;
   } catch { return null; }
 }
 
 function targetFor(src) {
-  const name = cacheName(src);
+  let name;
+  try { name = cacheName(src); } catch { return null; }
   for (const d of [localConvDir(src), userConvDir()]) {
     try {
       fs.mkdirSync(d, { recursive: true });
@@ -804,7 +857,9 @@ function runNext() {
   const { src, out, duration } = job;
   const part = out.replace(/\.mp4$/, '.part.mp4');
   const args = ['-hide_banner', '-y', '-i', src, '-map', '0:v:0?', '-map', '0:a:0?',
-    '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p',
+    // pixels carrés, et couleurs HD (BT.709) pour les sources RVB, que le lecteur suppose dans cette norme
+    '-vf', `scale=trunc(iw*sar/2)*2:trunc(ih/2)*2${job.rgb ? ':out_color_matrix=' + (job.hd ? 'bt709' : 'bt601') : ''},setsar=1,format=yuv420p`,
+    ...(job.rgb && job.hd ? ['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'] : []),
     '-c:v', 'libx264', '-preset', 'faster', '-crf', '16', '-profile:v', 'high',
     '-c:a', 'aac', '-b:a', '320k', '-ar', '48000',
     '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', part];
@@ -840,10 +895,12 @@ ipcMain.handle('convert', (_e, src) => {
   const cached = findCached(src);
   if (cached) return { ok: true, out: cached };
   if (jobs.has(src)) return jobs.get(src);
+  if (!fs.existsSync(src)) return { ok: false, error: T('Fichier introuvable') };
   const out = targetFor(src);
   if (!out) return { ok: false, error: T('Aucun dossier disponible pour la conversion') };
   const pr = ffmpegInfo(src).then(info => new Promise(resolve => {
-    queue.push({ src, out, duration: info ? info.duration : 0, resolve });
+    queue.push({ src, out, duration: info ? info.duration : 0, resolve,
+      rgb: !!info && /^(rgb|bgr|gbr|argb|abgr|0rgb|0bgr|pal8|x2rgb|x2bgr)/.test(info.pixfmt), hd: !!info && info.h >= 720 });
     progress(src, -1);
     runNext();
   })).finally(() => jobs.delete(src));
@@ -1083,7 +1140,8 @@ function applyWebRemote() {
   if (!w.on || webServer) return;
   webState = { port: w.port, error: null };
   webServer = http.createServer((req, res) => {
-    const u = new URL(req.url || '/', 'http://x');
+    let u;
+    try { u = new URL(req.url || '/', 'http://x'); } catch { res.writeHead(400); res.end(); return; }
     const ip = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
     // Réseau local uniquement (Wi-Fi de la salle, réseau de régie) : rien depuis Internet
     if (!/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd]|fe80:)/i.test(ip)) { res.writeHead(403); res.end(); return; }
@@ -1184,7 +1242,13 @@ function onOsc(msg) {
   if (!m) return;
   const a = m[1].toLowerCase();
   const v = msg.args.length ? Number(msg.args[0]) : 1;
-  if (a === 'cue') { const n = m[2] ? Number(m[2]) : v; if (n > 0) remote('cue', n); return; }
+  if (a === 'cue') {
+    if (!m[2] && !msg.args.length) return;           // « /pv/cue » sans numéro
+    if (m[2] && msg.args.length && !v) return;       // relâchement du bouton « /pv/cue/3 »
+    const n = m[2] ? Number(m[2]) : v;
+    if (n > 0) remote('cue', n);
+    return;
+  }
   if (msg.args.length && !v) return;   // relâchement d'un bouton (valeur 0)
   remote(a);
 }
@@ -1278,6 +1342,7 @@ function stopNdi(id) {
 ipcMain.handle('ndi-status', () => ({ available: !!loadNdi(), error: ndiError, active: [...ndiSenders.keys()] }));
 
 /* ---------- PC de secours : le principal envoie chaque action au secours, qui joue la même chose ---------- */
+const PEER_BOOT = crypto.randomBytes(3).toString('hex');   // après un redémarrage, les numéros ne se confondent pas avec les précédents
 let peerSock = null, peerKey = '', peerSeq = 0;
 const peerSeen = new Map();
 function applyPeer() {
@@ -1307,7 +1372,7 @@ ipcMain.on('peer-send', (_e, msg) => {
   const b = config.backup;
   if (!peerSock || !b.peer || b.role === 'off' || simple()) return;
   const port = Number(b.peerPort || b.port);
-  const data = Buffer.from(JSON.stringify({ ...msg, app: 'point-video', seq: `${process.pid}-${++peerSeq}` }), 'utf8');
+  const data = Buffer.from(JSON.stringify({ ...msg, app: 'point-video', seq: `${process.pid}-${PEER_BOOT}-${++peerSeq}` }), 'utf8');
   const times = msg.type === 'hello' || msg.type === 'state' ? 1 : 3;
   for (let i = 0; i < times; i++) setTimeout(() => { try { peerSock && peerSock.send(data, port, b.peer); } catch {} }, i * 40);
 });
@@ -1321,7 +1386,12 @@ function placeStage() {
   const primary = screen.getPrimaryDisplay();
   const sd = stageDisplayId();
   const d = (sd != null && displays.find(x => x.id === sd)) || primary;
-  const full = st.fullscreen !== null ? !!st.fullscreen : d.id !== primary.id;
+  // Jamais en plein écran sur l'écran de la régie (écran choisi débranché, ou choisi par erreur)
+  const full = !(displays.length > 1 && d.id === controlDisplay().id) && !(sd != null && d.id !== sd) &&
+    (st.fullscreen !== null ? !!st.fullscreen : d.id !== primary.id);
+  const key = (full ? 'full:' : 'win:') + d.id + JSON.stringify(full ? d.bounds : 0);
+  if (stageWin.placed === key && (full ? isFullNow(stageWin) : onScreen(stageWin.getBounds()))) return;
+  stageWin.placed = key;
   setFull(stageWin, false);
   if (full) { stageWin.setBounds(d.bounds); setFull(stageWin, true); }
   else { const wa = d.workArea; stageWin.setBounds({ x: wa.x + wa.width - 700, y: wa.y + 40, width: 640, height: 360 }); }
@@ -1347,8 +1417,12 @@ function applyStage() {
 /* ---------- Sauvegarde automatique / récupération après plantage ---------- */
 const autosaveFile = () => path.join(app.getPath('userData'), 'autosave.json');
 ipcMain.handle('autosave', (_e, payload) => {
-  try { fs.writeFileSync(autosaveFile(), JSON.stringify({ ...payload, savedAt: Date.now() })); return true; } catch { return false; }
+  try { writeSafe(autosaveFile(), JSON.stringify({ ...payload, savedAt: Date.now() })); return true; } catch { return false; }
 });
+// État de la régie gardé en mémoire : rendu à la fenêtre si elle plante et se recharge
+let session_ = null;
+ipcMain.handle('session-keep', (_e, s) => { session_ = s && typeof s === 'object' ? s : null; return true; });
+ipcMain.handle('session-get', () => session_);
 ipcMain.handle('autosave-get', () => { try { return JSON.parse(fs.readFileSync(autosaveFile(), 'utf8')); } catch { return null; } });
 const clearAutosave = () => { try { fs.unlinkSync(autosaveFile()); } catch {} };
 ipcMain.handle('autosave-clear', () => { clearAutosave(); return true; });
@@ -1412,7 +1486,7 @@ function atemConnect() {
   a.on('disconnected', () => { if (atem !== a) return; atemState.status = 'connecting'; pushAtem(); });
   a.on('stateChanged', () => { if (atem !== a) return; clearTimeout(atemTimer); atemTimer = setTimeout(atemInfo, 300); });
   a.on('error', e => { if (atem !== a) return; atemState.error = String(e && e.message || e); });
-  a.connect(cfg.ip).catch(e => { atemState.status = 'error'; atemState.error = e.message; pushAtem(); });
+  a.connect(cfg.ip).catch(e => { if (atem !== a) return; atemState.status = 'error'; atemState.error = e.message; pushAtem(); });
 }
 
 // Les entrées lecteur média vidéo (3010, 3020…) correspondent aux sources audio 2001, 2002…
@@ -1434,7 +1508,7 @@ function gostreamConnect(cfg) {
     pushAtem();
   };
   g.on('connected', () => { if (gs !== g) return; atemState.status = 'connected'; atemState.error = null; info(); });
-  g.on('stateChanged', () => { clearTimeout(atemTimer); atemTimer = setTimeout(info, 200); });
+  g.on('stateChanged', () => { if (gs !== g) return; clearTimeout(atemTimer); atemTimer = setTimeout(info, 200); });
   g.on('disconnected', () => { if (gs !== g) return; atemState.status = 'connecting'; pushAtem(); });
   g.on('error', e => { if (gs !== g) return; atemState.error = String(e && e.message || e); if (!g.connected) { atemState.status = 'connecting'; pushAtem(); } });
   g.connect(cfg.ip);
@@ -1508,11 +1582,11 @@ function macMenu() {
   ]));
 }
 
-app.on('second-instance', (_e, argv) => {
+app.on('second-instance', (_e, argv, cwd) => {
   if (!controlWin || controlWin.isDestroyed()) return;
   if (controlWin.isMinimized()) controlWin.restore();
   controlWin.focus();
-  const f = argv.find(a => /\.(pv|rp)show$/i.test(a) && fs.existsSync(a));
+  const f = argv.filter(a => /\.(pv|rp)show$/i.test(a)).map(a => path.resolve(cwd || '.', a)).find(a => fs.existsSync(a));
   if (f) send(controlWin, 'status', { type: 'open-show', show: readShow(f) });
 });
 app.on('child-process-gone', (_e, d) => {
@@ -1587,7 +1661,7 @@ ipcMain.handle('update-install', async () => {
 });
 ipcMain.handle('update-open-page', () => { const u = (upd.info && upd.info.page) || updater.SITE_PAGE; shell.openExternal(u); return true; });
 
-ipcMain.handle('relaunch', () => { quitting = true; restoreDisplayModesSync(); app.relaunch({ args: process.argv.slice(1).filter(x => !/\.(pv|rp)show$/i.test(x)) }); app.exit(0); });
+ipcMain.handle('relaunch', () => { quitting = true; killConversions(); restoreDisplayModesSync(); app.relaunch({ args: process.argv.slice(1).filter(x => !/\.(pv|rp)show$/i.test(x)) }); app.exit(0); });
 
 pvMark('avant whenReady');
 app.whenReady().then(async () => {
@@ -1623,7 +1697,7 @@ app.whenReady().then(async () => {
   }, 8000);
 
   const onDisplays = () => { for (const id of outputs.keys()) placeOutput(id); placeStage(); send(controlWin, 'status', { type: 'displays-changed' }); };
-  let lastMap = resolvedDisplays(), lastStage = stageDisplayId();
+  lastMap = resolvedDisplays(); lastStage = stageDisplayId();
   const dLabel = d => `${Math.round(d.size.width * d.scaleFactor)}×${Math.round(d.size.height * d.scaleFactor)}`;
   screen.on('display-removed', (_e, d) => {
     const outs = effOutputs().filter(o => lastMap[o.id] === d.id).map(o => o.name);
@@ -1642,7 +1716,11 @@ app.whenReady().then(async () => {
   screen.on('display-metrics-changed', () => { setTimeout(onDisplays, 300); });
 });
 
-app.on('before-quit', () => { quitting = true; });
+app.on('before-quit', e => {
+  // La question vient avant la fermeture des fenêtres : si on annule, les sorties restent à l'antenne et protégées
+  if (!quitting && !confirmQuit()) { e.preventDefault(); return; }
+  quitting = true;
+});
 app.on('will-quit', () => { globalShortcut.unregisterAll(); killConversions(); restoreDisplayModesSync(); for (const id of [...ndiSenders.keys()]) stopNdi(id); });
 app.on('window-all-closed', () => { if (started) app.quit(); });
 

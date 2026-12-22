@@ -1,10 +1,10 @@
-# Point Vidéo 3.2.0
+# Point Vidéo 3.2.1
 
 Lecteur vidéo de régie pour conférences et concerts, sous Windows et Mac.
 
 ## Installation (Windows)
 
-1. Lancer **Installer Point Video 3.2.0.exe**. Si Windows affiche « Windows a protégé votre ordinateur » (le logiciel n'est pas signé numériquement), cliquer sur « Informations complémentaires » puis « Exécuter quand même ».
+1. Lancer **Installer Point Video 3.2.1.exe**. Si Windows affiche « Windows a protégé votre ordinateur » (le logiciel n'est pas signé numériquement), cliquer sur « Informations complémentaires » puis « Exécuter quand même ».
 2. L'installation ne demande pas de droits administrateur. Elle crée un raccourci sur le Bureau et dans le menu Démarrer, et associe les fichiers de show `.pvshow`.
 3. L'installateur demande d'abord sa langue (français ou anglais).
 4. Pour désinstaller : Paramètres Windows > Applications, ou « Désinstaller Point Vidéo » dans le menu Démarrer.

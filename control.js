@@ -165,8 +165,19 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
+// Copie du travail en cours gardée en mémoire par l'application : si la fenêtre de régie plante et se recharge,
+// elle retrouve le show, le volume, le muet et le mode live, sans question
+let sessTimer = null;
+function keepSession() {
+  if (!S.booted) return;
+  clearTimeout(sessTimer);
+  sessTimer = setTimeout(() => api.invoke('session-keep', { data: showData(), showPath: S.showPath, dirty: S.dirty, master: S.master, muted: !!S.muted,
+    locked: !!S.locked, selId: S.selId, bgOn: S.bgOn }).catch(() => {}), 500);
+}
 function setDirty(v = true) {
+  if (v) S.rev = (S.rev || 0) + 1;
   S.dirty = v; api.setDirty(v); updateTitle();
+  keepSession();
   if (v) {
     if (!H.restoring) scheduleCommit();
     // Sauvegarde automatique 3 s après la dernière modification (et toutes les minutes)
@@ -201,8 +212,9 @@ function restore(snap) {
   S.cues = snap.cues.map(c => {
     const n = cloneCue(c);
     const live = now.get(c.id), rt = live && live.path === c.path ? live : H.rt.get(c.id);
-    if (rt && rt.path === c.path) RT.forEach(k => { n[k] = rt[k]; });
-    else if (n.path) setTimeout(() => probe(n));
+    if (rt && rt.path === c.path) { RT.forEach(k => { n[k] = rt[k]; }); if (rt === live) n.conv = live.conv; }
+    // Fichier changé, ou analyse encore en cours au moment de l'annulation : (re)faire l'analyse
+    if (n.path && (!(rt && rt.path === c.path) || (rt === live && live.probing) || (!n.meta && !n.err))) setTimeout(() => probe(n));
     return n;
   });
   S.backgrounds = { ...snap.backgrounds };
@@ -211,6 +223,9 @@ function restore(snap) {
   S.selId = null;
   setDirty(true);
   select(keep || null);
+  // Le cue à l'antenne suit l'annulation, comme il suit les modifications
+  const air = playingIds();
+  S.cues.forEach(c => { if (air.has(c.id)) sendCue('update', c); });
   H.restoring = false;
   updateUndoUi();
 }
@@ -287,6 +302,16 @@ function addFiles(paths, atIndex) {
   if (!selCue()) select(cues[0].id); else render();
 }
 
+// Fichier remplacé par un plus court : les points d'entrée et de sortie doivent rester dans le média
+function clampInOut(c) {
+  const d = c.duration;
+  if (!(d > 0)) return;
+  const i = c.in, o = c.out;
+  if (c.in > d - 0.1) c.in = 0;
+  if (c.out > d + 0.05 || (c.out > 0 && c.out <= c.in)) c.out = 0;
+  if (i !== c.in || o !== c.out) toast(L`« ${c.name} » : début ou fin au-delà du fichier, réglage effacé`);
+}
+
 async function probe(c) {
   c.err = null; c.thumb = null; c.conv = null; c.playPath = null; c.converted = false; c.meta = null;
   c.engine = c.type === 'image' ? 'image' : 'html';
@@ -297,16 +322,18 @@ async function probe(c) {
   if (c.path !== src) return;
   c.probing = false;
   if (!info.exists) { c.err = NOT_FOUND; renderSoon(); return; }
+  if (c.err === NOT_FOUND) c.err = null;
   if (info.ffmpeg) {
     c.meta = { w: info.w, h: info.h, fps: info.fps, duration: info.duration, hasAudio: info.hasAudio,
-               alpha: info.alpha, vcodec: info.vcodec, acodec: info.acodec };
-    if (info.duration) c.duration = info.duration;
+               alpha: info.alpha, vcodec: info.vcodec, acodec: info.acodec, pixfmt: info.pixfmt };
+    if (info.duration) { c.duration = info.duration; clampInOut(c); }
   }
   c.engine = info.engine || 'html';
   if (c.engine === 'ff' && info.cached) { c.playPath = info.cached; c.engine = 'html'; c.converted = true; }
   if (c.engine === 'ff' || (info.ffmpeg && c.type === 'video')) await ffThumb(c);
   else if (!info.ffmpeg) probeBrowser(c);
-  if (c.id === S.selId) { updatePreview(); updateInspector(false); sendPreload(); }
+  if (c.id === S.selId) { updatePreview(); updateInspector(false); }
+  if (c === armedCue()) sendPreload();
   renderSoon();
 }
 
@@ -329,7 +356,7 @@ function probeBrowser(c) {
   }
   // Si Chromium n'arrive pas à lire le fichier, on bascule automatiquement sur ffmpeg
   const fallback = async msg => {
-    if (S.ffmpeg && c.meta && !c.playPath) { c.engine = 'ff'; await ffThumb(c); if (c.id === S.selId) { updatePreview(); sendPreload(); } return; }
+    if (S.ffmpeg && c.meta && !c.playPath) { c.engine = 'ff'; await ffThumb(c); if (c.id === S.selId) updatePreview(); if (c === armedCue()) sendPreload(); return; }
     const ex = await api.invoke('exists', c.path);
     c.err = ex ? msg : NOT_FOUND;
     renderSoon();
@@ -376,17 +403,23 @@ async function convertCue(c) {
     T(`Le fichier d'origine n'est pas modifié. Le cue reste jouable pendant la conversion.`) +
     (c.meta && c.meta.alpha ? T(`\n\nAttention : la transparence (couche alpha) sera perdue.`) : ''));
   if (!ok) return;
-  c.conv = { pct: -1 };
-  render();
   const src = c.path;
-  const r = await api.invoke('convert', src);
-  if (c.path !== src) return;
-  c.conv = null;
+  // Tous les cues qui utilisent ce fichier profitent de la copie (cue dupliqué, ou recréé par une annulation)
+  const same = () => S.cues.filter(x => x.path === src && x.engine === 'ff');
+  same().forEach(x => { x.conv = { pct: -1 }; });
+  render();
+  let r;
+  try { r = await api.invoke('convert', src); } catch (e) { r = { ok: false, error: e.message }; }
+  const list = same();
+  S.cues.forEach(x => { if (x.path === src) x.conv = null; });
+  if (!list.length) { render(); return; }
   if (!r.ok) { toast(`« ${c.name} » : ${r.error}`); render(); return; }
-  c.playPath = r.out; c.engine = 'html'; c.converted = true;
+  list.forEach(x => { x.playPath = r.out; x.engine = 'html'; x.converted = true; });
   toast(L`« ${c.name} » converti : la version H.264 sera utilisée au prochain GO`);
   render();
-  if (c.id === S.selId) { updatePreview(); updateInspector(false); sendPreload(); }
+  const sel = selCue();
+  if (sel && list.includes(sel)) { updatePreview(); updateInspector(false); }
+  if (list.includes(armedCue())) sendPreload();
 }
 
 function removeCue(id) {
@@ -404,9 +437,10 @@ function duplicateCue(id) {
   const i = S.cues.findIndex(c => c.id === id);
   if (i < 0) return;
   const src = S.cues[i];
-  const c = { ...src, id: uid(), name: src.name + T(' (copie)'), crop: { ...src.crop }, outputs: [...(src.outputs || [])], conv: null, key: '',
-    fx: JSON.parse(JSON.stringify(src.fx)), atem: JSON.parse(JSON.stringify(src.atem)) };
+  const c = { ...src, id: uid(), name: src.name + T(' (copie)'), crop: { ...src.crop }, outputs: [...(src.outputs || [])], conv: null, probing: false, key: '',
+    cd: src.cd ? { ...src.cd } : src.cd, fx: JSON.parse(JSON.stringify(src.fx)), atem: JSON.parse(JSON.stringify(src.atem)) };
   S.cues.splice(i + 1, 0, c);
+  if (c.path && src.probing) probe(c);   // copié pendant l'analyse du fichier
   setDirty();
   select(c.id);
 }
@@ -510,13 +544,13 @@ function render() {
     }
     const cls = c.err ? 'bad' : '';
     let thumb;
-    if (c.type === 'countdown') thumb = `<div class="ph cd">${c.cd.mode === 'clock' ? (c.cd.at || '--:--') : fmt(c.cd.dur)}</div>`;
+    if (c.type === 'countdown') thumb = `<div class="ph cd">${c.cd.mode === 'clock' ? esc(c.cd.at || '--:--') : fmt(c.cd.dur)}</div>`;
     else {
       const icon = c.type === 'audio' ? '♪' : c.type === 'image' ? '▣' : '▶';
       thumb = c.thumb ? `<img src="${esc(c.thumb)}" alt="">` : `<div class="ph">${icon}</div>`;
     }
     const d = effDuration(c);
-    const dur = c.type === 'countdown' && c.cd.mode === 'clock' ? 'à ' + (c.cd.at || '?') : d ? fmt(d) : (c.type === 'image' ? '∞' : (c.err ? '—' : '…'));
+    const dur = c.type === 'countdown' && c.cd.mode === 'clock' ? L`à ${esc(c.cd.at || '?')}` : d ? fmt(d) : (c.type === 'image' ? '∞' : (c.err ? '—' : '…'));
     const still = c.type === 'image' || c.type === 'countdown';
     const vol = still ? '—' : c.vol + '%';
     const loop = still || c.loopMode === 'none' ? '—' : c.loopMode === 'infinite' ? '∞' : '×' + c.loopCount;
@@ -632,7 +666,7 @@ function select(id) {
 }
 
 function sendPreload() {
-  const c = selCue();
+  const c = armedCue();   // le prochain GO, y compris quand une partie (séparateur) est sélectionnée
   if (c && isPlayable(c) && !c.probing && c.err !== NOT_FOUND) sendCue('preload', c);
 }
 
@@ -833,7 +867,7 @@ function updateInspector(full = true) {
 function cueChanged(c) {
   setDirty();
   render();
-  if (c.id === S.selId) sendPreload();
+  if (c === armedCue()) sendPreload();
   if (playingIds().has(c.id)) sendCue('update', c);
 }
 
@@ -867,7 +901,7 @@ bindField('fFadeOut', (c, v) => { c.fadeOut = Math.min(30, num(v, 0)); });
 bindField('fLoop', (c, v) => { c.loopMode = v; if (v === 'count' && !(c.loopCount >= 2)) c.loopCount = 2; });
 bindField('fLoopCount', (c, v) => { c.loopCount = Math.max(2, Math.min(999, Math.round(num(v, 2)))); });
 bindField('fEnd', (c, v) => { c.end = v; });
-bindField('fVol', (c, v) => { c.vol = Math.round(num(v, 100)); $('fVolVal').textContent = c.vol + '%'; }, 'input');
+bindField('fVol', (c, v) => { c.vol = Math.min(200, Math.round(num(v, 100))); $('fVolVal').textContent = c.vol + '%'; }, 'input');
 bindField('fAfIn', (c, v) => { c.afIn = Math.min(60, num(v, 0)); });
 bindField('fAfOut', (c, v) => { c.afOut = Math.min(60, num(v, 0)); });
 bindField('fIn', (c, v) => {
@@ -902,6 +936,7 @@ $('outChecks').addEventListener('change', () => {
 $('btnSetIn').onclick = () => {
   const c = selCue(); if (!c) return;
   c.in = Math.round(previewTime() * 100) / 100;
+  if (c.duration > 0 && c.in > c.duration - 0.1) { c.in = Math.max(0, Math.round((c.duration - 0.1) * 100) / 100); toast(T('Le début ne peut pas dépasser la durée du média')); }
   if (c.out > 0 && c.out <= c.in) c.out = 0;
   updateInspector(); cueChanged(c);
 };
@@ -909,7 +944,7 @@ $('btnSetOut').onclick = () => {
   const c = selCue(); if (!c) return;
   const t = Math.round(previewTime() * 100) / 100;
   if (t <= (c.in || 0)) { toast(T('La fin doit être après le début')); return; }
-  c.out = t;
+  c.out = c.duration > 0 && t >= c.duration - 0.01 ? 0 : t;
   updateInspector(); cueChanged(c);
 };
 $('btnClearIO').onclick = () => {
@@ -964,7 +999,9 @@ $('pvCrop').addEventListener('pointermove', e => {
   const now = performance.now();
   if (now - cropSent > 90 && playingIds().has(c.id)) { cropSent = now; sendCue('update', c); }
 });
-$('pvCrop').addEventListener('pointerup', () => { const c = selCue(); if (cropDrag && c) { cropDrag = null; cueChanged(c); } });
+const cropEnd = () => { const c = selCue(); if (cropDrag) { cropDrag = null; if (c) cueChanged(c); } };
+$('pvCrop').addEventListener('pointerup', cropEnd);
+$('pvCrop').addEventListener('pointercancel', cropEnd);
 
 /* ====================================================================== */
 /*  Transport                                                              */
@@ -976,7 +1013,17 @@ function goCue(c, advance = true, fromPeer = false) {
   S.goAt = S.goAt || {};
   if (now - (S.goAt[c.id] || 0) < 300) return;
   S.goAt[c.id] = now;
-  if (c.err === NOT_FOUND) { toast(L`« ${c.name} » : fichier introuvable`); return; }
+  const seq = S.goSeq = (S.goSeq || 0) + 1;
+  if (c.err === NOT_FOUND) {
+    // Disque ou clé USB rebranché depuis : le fichier est peut-être revenu
+    api.invoke('exists', c.path).then(async ex => {
+      if (!ex) { toast(L`« ${c.name} » : fichier introuvable`); return; }
+      await probe(c);
+      if (c.err || S.goSeq !== seq || !S.cues.includes(c)) return;
+      S.goAt[c.id] = 0; goCue(c, advance, fromPeer);
+    });
+    return;
+  }
   if (c.probing) { toast(L`« ${c.name} » : analyse du fichier en cours…`); return; }
   const targets = targetsFor(c);
   targets.forEach((id, i) => api.toOutput([id], { type: 'go', cue: wire(c, i > 0) }));
@@ -1005,8 +1052,8 @@ function toBlack(cut, only, fade) {
 }
 function togglePause() {
   const any = outIds().some(id => { const s = S.outs[id]; return s && s.cueId && !s.paused && !s.ended; });
-  api.toOutput(null, { type: T('pause'), paused: any });
-  peerTell({ type: T('pause'), paused: any });
+  api.toOutput(null, { type: 'pause', paused: any });
+  peerTell({ type: 'pause', paused: any });
 }
 
 $('btnGo').onclick = go;
@@ -1096,6 +1143,7 @@ $('pgBar').addEventListener('pointerdown', e => {
 });
 $('pgBar').addEventListener('pointermove', e => { if (seekDrag) seekAt(e, false); });
 $('pgBar').addEventListener('pointerup', e => { if (seekDrag) { seekDrag = false; seekAt(e, true); } });
+$('pgBar').addEventListener('pointercancel', () => { seekDrag = false; });
 
 /* ---------- Vumètres ---------- */
 function updateVu(l) {
@@ -1225,7 +1273,14 @@ api.onStatus(m => {
       S.lastAuto[m.cueId] = now;
       const i = S.cues.findIndex(c => c.id === m.cueId);
       const ni = i >= 0 ? nextPlayableIndex(i) : -1;
-      if (ni >= 0) goCue(S.cues[ni]);
+      if (ni < 0) break;
+      // PC de secours : c'est le principal qui enchaîne ; le secours ne le fait seul que si rien n'arrive
+      if (peerRole() === 'backup' && !S.peer.takenOver && S.peer.seen && now - S.peer.seen < 3500) {
+        const nx = S.cues[ni];
+        setTimeout(() => { if ((S.peer.goAt || 0) < now - 1500 && S.cues.includes(nx)) goCue(nx, true, true); }, 700);
+        break;
+      }
+      goCue(S.cues[ni]);
       break;
     }
     case 'error': {
@@ -1294,8 +1349,8 @@ function resyncOutput(id) {
   api.toOutput(t, { type: 'policy', preloadWhilePlaying: !!S.config.preloadWhilePlaying });
   api.toOutput(t, { type: 'test', on: S.test });
   sendBackgrounds(id);
-  for (const o of S.config.outputs) if (!id || o.id === id) api.toOutput([o.id], { type: 'warp', warp: o.warp || null });
-  const c = selCue();
+  for (const o of S.config.outputs) if (!id || o.id === id) api.toOutput([o.id], { type: 'warp', warp: isSimple() ? null : o.warp || null });
+  const c = armedCue();
   if (c && !c.probing && (!id || targetsFor(c).includes(id))) sendPreload();
   if (S.monitoring) setTimeout(buildStrip, 600);
   // Sortie relancée après un plantage : on reprend le cue là où il en était
@@ -1303,14 +1358,19 @@ function resyncOutput(id) {
   if (rec) {
     delete S.recover[id];
     const cue = rec.cueId && cueById(rec.cueId);
-    if (cue && isPlayable(cue)) {
+    // Un cue qui fait planter la sortie à répétition n'est plus relancé tout seul
+    const now = performance.now(), log = S.crashLog = (S.crashLog || []).filter(x => now - x.at < 60000);
+    if (cue) log.push({ at: now, id: cue.id });
+    if (cue && log.filter(x => x.id === cue.id).length > 3) {
+      showAlert('bad', L`${outName(id)} relancée`, L`« ${cue.name} » fait planter la sortie à répétition : il n'est plus relancé automatiquement. Passer à un autre cue.`, 0);
+    } else if (cue && isPlayable(cue)) {
       const idx = targetsFor(cue).indexOf(id);
       const elapsed = rec.paused || rec.ended ? 0 : (performance.now() - rec.at) / 1000;
       const t = rec.duration > 0 ? Math.min(rec.time + elapsed, rec.duration - 0.1) : rec.time + elapsed;
       api.toOutput([id], { type: 'go', cue: { ...wire(cue, idx > 0), fade: 0, afIn: 0 } });
       setTimeout(() => {
-        api.toOutput([id], { type: 'seek', cueId: cue.id, t: Math.max(0, t) });
-        if (rec.paused) api.toOutput([id], { type: T('pause'), paused: true });
+        if (!(cue.type === 'countdown' && cue.cd.mode === 'clock')) api.toOutput([id], { type: 'seek', cueId: cue.id, t: Math.max(0, t) });
+        if (rec.paused) api.toOutput([id], { type: 'pause', paused: true });
       }, 400);
     }
   }
@@ -1555,7 +1615,7 @@ $('outTable').addEventListener('click', async e => {
   await saveConfig({ outputs: S.config.outputs.filter(o => o.id !== id) });
 });
 $('btnAddOut').onclick = async () => {
-  const used = outIds();
+  const used = S.config.outputs.map(o => o.id);
   const id = ['o1', 'o2', 'o3', 'o4'].find(x => !used.includes(x));
   if (!id) return;
   await saveConfig({ outputs: [...S.config.outputs, { id, name: L`Sortie ${id.slice(1)}`, displayId: null, fullscreen: null }] });
@@ -1738,7 +1798,9 @@ function setLocked(v, noAsk) {
   $('btnLock').title = S.locked ? T('Mode live actif : cliquer pour déverrouiller (Ctrl+L)') : T('Passer en mode live : verrouille l\'édition (Ctrl+L)');
   $('cueBody').querySelectorAll('tr').forEach(tr => { tr.draggable = !S.locked; });
   // Passage en live : on ferme toutes les fenêtres de réglage (les réglages en cours sont gardés)
+  keepSession();
   if (S.locked) {
+    if (cropEdit) toggleCropEdit(false);
     $('settings').hidden = true;
     if (!$('mapModal').hidden && window.mapClose) window.mapClose();
     if (!$('warpModal').hidden) $('warpOk').click();
@@ -1751,7 +1813,7 @@ $('btnLock').onclick = () => setLocked(!S.locked);
 /* ====================================================================== */
 /*  Télécommande (Stream Deck : raccourcis globaux F13–F24, ou HTTP)       */
 /* ====================================================================== */
-const REMOTE_ACTIONS = [['prev', T('Cue précédent')], ['next', T('Cue suivant')], ['go', T('Lecture (GO)')], [T('pause'), T('Pause')], ['stop', T('Stop (fondu au noir)')]];
+const REMOTE_ACTIONS = [['prev', T('Cue précédent')], ['next', T('Cue suivant')], ['go', T('Lecture (GO)')], ['pause', T('Pause')], ['stop', T('Stop (fondu au noir)')]];
 function remoteAction(action, arg) {
   switch (action) {
     case 'prev': case 'next': {
@@ -1760,7 +1822,7 @@ function remoteAction(action, arg) {
       if (i >= 0) select(S.cues[i].id);
       break;
     }
-    case 'go': S.lastGo = 0; go(); break;
+    case 'go': go(); break;   // même garde anti-rebond que le clavier
     case 'pause': togglePause(); break;
     case 'stop': toBlack(false); break;
     case 'cut': toBlack(true); break;
@@ -1804,7 +1866,7 @@ function remoteAction(action, arg) {
       const v = typeof arg === 'string' && /^[+-]/.test(arg) ? c.vol + Number(arg) : Number(arg);
       if (!Number.isFinite(v)) break;
       c.vol = Math.max(0, Math.min(200, Math.round(v)));
-      updateInspector(false); cueChanged(c);
+      setV($('fVol'), c.vol); setT($('fVolVal'), c.vol + '%'); cueChanged(c);
       break;
     }
     case 'blackfade': {
@@ -2318,6 +2380,13 @@ async function runCheck() {
   const items = [];
   const add = (lvl, txt) => items.push([lvl, txt]);
   const list = playable();
+  // Fichiers effacés, déplacés ou revenus depuis le chargement du show
+  for (const c of list) {
+    if (!c.path || c.probing) continue;
+    const ex = await api.invoke('exists', c.path);
+    if (!ex && c.err !== NOT_FOUND) { c.err = NOT_FOUND; renderSoon(); }
+    else if (ex && c.err === NOT_FOUND) await probe(c);
+  }
   if (!list.length) add('bad', T('Le show est vide : ajouter des médias ou un compte à rebours.'));
   const missing = list.filter(c => c.err === NOT_FOUND);
   if (missing.length) add('bad', L`Fichier introuvable : ${missing.map(c => `${cueNum(c)}. ${c.name}`).join(', ')}. Double-clic sur le cue dans la liste pour le relier.`);
@@ -2369,11 +2438,13 @@ $('atemMe').addEventListener('change', e => saveConfig({ atem: { ...S.config.ate
 
 /* ---------- Touche de lancement par cue ---------- */
 const RESERVED = ['P', 'M'];
+// Lettre telle qu'elle est écrite sur le clavier (AZERTY, QWERTZ…), pas sa position sur un clavier américain
+const letterOf = e => (/^[a-z]$/i.test(e.key) ? e.key.toUpperCase() : /^Key[A-Z]$/.test(e.code) && !/^[ -~]$/.test(e.key) ? e.code.slice(3) : null);
 function cueKeyFromEvent(e) {
   if (e.ctrlKey || e.altKey || e.metaKey) return null;
   let key = null;
   if (/^F([1-9]|1[0-2])$/.test(e.key)) key = e.key;
-  else if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3);
+  else if (letterOf(e)) key = letterOf(e);
   else if (/^Digit\d$/.test(e.code) && e.shiftKey) key = e.code.slice(5);
   if (!key) return null;
   if (!e.shiftKey && RESERVED.includes(key)) return null;
@@ -2450,23 +2521,26 @@ function onPeer(m) {
   if (wasLost) { S.peer.alerted = false; showAlert('ok', role === 'backup' ? T('PC principal de retour') : T('PC de secours connecté'), T('La liaison entre les deux PC est rétablie.'), 6000); }
   if (role !== 'backup' || S.peer.takenOver) return;
   // Le secours applique ce que fait le principal
+  if (m.type !== 'state' && m.type !== 'hello') S.peer.cmdAt = performance.now();
   switch (m.type) {
-    case 'go': { const c = cueById(m.cueId); if (c) goCue(c, false, true); break; }
+    case 'go': { S.peer.goAt = performance.now(); const c = cueById(m.cueId); if (c) goCue(c, false, true); break; }
     case 'black': api.toOutput(m.only || null, { type: 'black', fade: Math.max(0, +m.fade || 0) }); break;
-    case 'pause': api.toOutput(null, { type: T('pause'), paused: !!m.paused, noRestart: true }); break;
+    case 'pause': api.toOutput(null, { type: 'pause', paused: !!m.paused, noRestart: true }); break;
     case 'seek': api.toOutput(null, { type: 'seek', cueId: m.cueId, t: Math.max(0, +m.t || 0) }); break;
     case 'state': {
       if (m.sel && m.sel !== S.selId && cueById(m.sel)) select(m.sel);
       const now = performance.now();
-      if (now - S.peer.lastFix < 2000) break;
+      // Juste après une commande, l'état reçu peut dater d'avant : il ferait revenir au cue précédent
+      if (now - S.peer.lastFix < 2000 || now - (S.peer.cmdAt || 0) < 1500) break;
       for (const id of outIds()) {
         const want = m.outs && m.outs[id], have = S.outs[id];
         if (want && want.cueId && !want.ended) {
           const c = cueById(want.cueId);
-          if (!c) continue;
-          if (!have || have.cueId !== want.cueId || (have.ended && !want.ended && want.time < (have.time || 0) - 0.5)) { S.peer.lastFix = now; goCue(c, false, true); setTimeout(() => api.toOutput([id], { type: 'seek', cueId: c.id, t: want.time + 0.4 }), 500); }
-          else if (Math.abs((have.time || 0) - want.time) > 0.35) { S.peer.lastFix = now; api.toOutput([id], { type: 'seek', cueId: c.id, t: want.time + 0.05 }); }
-          if (have && have.cueId === want.cueId && !!have.paused !== !!want.paused) api.toOutput([id], { type: T('pause'), paused: !!want.paused });
+          if (!c || c.probing || c.err === NOT_FOUND) continue;
+          const clock = c.type === 'countdown' && c.cd.mode === 'clock';   // calé sur l'heure de chaque PC : rien à rattraper
+          if (!have || have.cueId !== want.cueId || (have.ended && !want.ended && want.time < (have.time || 0) - 0.5)) { S.peer.lastFix = now; goCue(c, false, true); if (!clock) setTimeout(() => api.toOutput([id], { type: 'seek', cueId: c.id, t: want.time + 0.5 }), 500); }
+          else if (!clock && Math.abs((have.time || 0) - want.time) > 0.35) { S.peer.lastFix = now; api.toOutput([id], { type: 'seek', cueId: c.id, t: want.time + 0.05 }); }
+          if (have && have.cueId === want.cueId && !!have.paused !== !!want.paused) api.toOutput([id], { type: 'pause', paused: !!want.paused });
         } else if (!want && have && have.cueId) { S.peer.lastFix = now; api.toOutput([id], { type: 'black', fade: 0.3 }); }
       }
       break;
@@ -2580,6 +2654,7 @@ $('audioCh').addEventListener('change', e => { S.route = { ...S.route, ch: Numbe
 
 $('selAudio').addEventListener('change', e => {
   S.sinkId = e.target.value;
+  S.sinkLost = false;
   try { localStorage.setItem('sinkId', S.sinkId); } catch {}
   api.toOutput(null, { type: 'sink', id: S.sinkId });
   e.target.blur();
@@ -2593,7 +2668,7 @@ function showMaster() {
   $('masterVal').classList.toggle('muted', !!S.muted);
 }
 function setMute(on) {
-  S.muted = !!on; showMaster();
+  S.muted = !!on; showMaster(); keepSession();
   api.toOutput(null, { type: 'master', value: masterOut() });
 }
 $('masterVal').addEventListener('click', () => setMute(!S.muted));
@@ -2601,7 +2676,7 @@ $('masterVal').title = T('Cliquer pour couper / rétablir le son (muet)');
 $('rngMaster').addEventListener('input', e => {
   S.master = Number(e.target.value);
   if (S.muted && S.master > 0) S.muted = false;   // toucher le volume enlève le muet
-  showMaster();
+  showMaster(); keepSession();
   api.toOutput(null, { type: 'master', value: masterOut() });
 });
 
@@ -2626,30 +2701,33 @@ function loadShowData(r) {
   if (!r) return;
   if (r.error) { toast(r.error); return; }
   S.showPath = r.filePath;
-  const ids = outIds();
+  const ids = outIds(), seen = new Set();
+  const goodId = id => { let x = typeof id === 'string' && /^[\w-]{1,40}$/.test(id) && !seen.has(id) ? id : uid(); seen.add(x); return x; };
   S.cues = r.data.cues.map(c => {
-    const type = c.type || typeOf(c.path || '') || 'video';
+    const type = ['video', 'image', 'audio', 'countdown', 'section'].includes(c.type) ? c.type : typeOf(c.path || '') || 'video';
     const crop = c.crop || {};
     return {
-      id: c.id || uid(), name: c.name || baseName(c.path || T('Sans nom')), path: c.path || '', type,
+      id: goodId(c.id), name: String(c.name || baseName(c.path || T('Sans nom'))), path: c.path || '', type,
       fade: num(c.fade, DEFAULT_FADE), fadeOut: num(c.fadeOut, 1),
       end: END_LABELS[c.end] ? c.end : 'hold',
       loopMode: ['none', 'infinite', 'count'].includes(c.loopMode) ? c.loopMode : (c.end === 'loop' ? 'infinite' : 'none'),
       loopCount: Math.max(2, Math.round(num(c.loopCount, 2))),
-      vol: Math.round(num(c.vol, 100)), afIn: num(c.afIn), afOut: num(c.afOut),
+      vol: Math.min(200, Math.round(num(c.vol, 100))), afIn: num(c.afIn), afOut: num(c.afOut),
       in: num(c.in), out: num(c.out), dur: num(c.dur),
       crop: { l: num(crop.l), r: num(crop.r), t: num(crop.t), b: num(crop.b) },
       fit: ['contain', 'cover', 'stretch'].includes(c.fit) ? c.fit : 'contain',
-      outputs: Array.isArray(c.outputs) && c.outputs.length ? c.outputs : [ids[0]],
+      outputs: (Array.isArray(c.outputs) ? c.outputs : []).filter(x => typeof x === 'string' && /^\w{1,8}$/.test(x)),
       fx: normFx(c.fx), atem: normAtem(c.atem), note: String(c.note || '').slice(0, 300), color: COLORS[c.color] ? c.color : '',
       key: typeof c.key === 'string' && /^(Shift\+)?([A-Z]|F([1-9]|1[0-2])|\d)$/.test(c.key) ? c.key : '',
       cd: type === 'countdown' ? { mode: c.cd && c.cd.mode === 'clock' ? 'clock' : 'duration', dur: num(c.cd && c.cd.dur, 600),
-        at: String((c.cd && c.cd.at) || ''), label: String((c.cd && c.cd.label) ?? T('Reprise dans')), size: ['s', 'm', 'l'].includes(c.cd && c.cd.size) ? c.cd.size : 'm' } : undefined,
+        at: /^\d{1,2}[:hH]\d{2}$/.test(String((c.cd && c.cd.at) || '')) ? String(c.cd.at) : '', label: String((c.cd && c.cd.label) ?? T('Reprise dans')), size: ['s', 'm', 'l'].includes(c.cd && c.cd.size) ? c.cd.size : 'm' } : undefined,
       engine: type === 'image' ? 'image' : type === 'countdown' ? 'countdown' : type === 'section' ? 'section' : 'html'
     };
   });
+  S.cues.forEach(c => { if (!c.outputs.length) c.outputs = [ids[0]]; });
   if (r.data.settings && r.data.settings.blackFade != null) $('fBlackFade').value = r.data.settings.blackFade;
-  S.backgrounds = (r.data.settings && r.data.settings.backgrounds) || {};
+  const bgs = r.data.settings && r.data.settings.backgrounds;
+  S.backgrounds = Object.fromEntries(Object.entries(bgs && typeof bgs === 'object' ? bgs : {}).filter(([k, v]) => /^\w{1,8}$/.test(k) && typeof v === 'string' && v));
   sendBackgrounds(null);
   const missing = new Set(S.cues.flatMap(c => c.outputs).filter(id => !ids.includes(id)));
   S.cues.filter(c => c.path).forEach(probe);
@@ -2678,11 +2756,19 @@ function showData() {
   };
 }
 async function saveShow(saveAs) {
+  if (S.saving) return;
+  S.saving = true;
   let p;
+  const rev = S.rev || 0;
   try { p = await api.invoke('save-show', { data: showData(), filePath: S.showPath, saveAs }); }
   catch (e) { p = { error: e.message }; }
+  finally { S.saving = false; }
   if (p && p.error) { showAlert('bad', T('Enregistrement impossible'), L`Le show n'a pas été enregistré (${p.error}). Essayer « Enregistrer sous » vers un autre dossier. La sauvegarde automatique reste active.`, 15000); return; }
-  if (p) { S.showPath = p; setDirty(false); api.invoke('autosave-clear'); toast(T('Show enregistré')); }
+  if (!p) return;
+  S.showPath = p;
+  if ((S.rev || 0) === rev) { setDirty(false); api.invoke('autosave-clear'); }
+  else updateTitle();   // modifié pendant l'enregistrement : il reste quelque chose à enregistrer
+  toast(T('Show enregistré'));
 }
 
 /* ---------- Sauvegarde automatique (toutes les minutes) ---------- */
@@ -2691,20 +2777,23 @@ setInterval(() => {
 }, 60000);
 async function checkRecovery() {
   const a = await api.invoke('autosave-get');
-  if (!a || !a.data || !Array.isArray(a.data.cues)) return;
+  if (!a || !a.data || !Array.isArray(a.data.cues)) return false;
   // Relance pour changer de langue : on reprend le show tel quel, sans question
   if (a.relaunch) {
     loadShowData({ filePath: a.showPath || null, data: a.data });
     if (a.dirty) { setDirty(true); api.invoke('autosave', { data: showData(), showPath: S.showPath }); } else api.invoke('autosave-clear');
-    return;
+    return true;
   }
-  if (!a.data.cues.length) return;
+  if (!a.data.cues.length) return false;
   const when = new Date(a.savedAt).toLocaleString(T('fr-FR'), { dateStyle: 'short', timeStyle: 'short' });
   if (confirm(L`Point Vidéo ne s'est pas fermé normalement.\n\nUn show non enregistré a été sauvegardé automatiquement le ${when} (${a.data.cues.length} cues${a.showPath ? ', « ' + baseName(a.showPath) + ' »' : ''}).\n\nLe récupérer ?`)) {
     loadShowData({ filePath: a.showPath || null, data: a.data });
     setDirty(true);
     toast(T('Show récupéré : penser à l\'enregistrer'));
-  } else api.invoke('autosave-clear');
+    return true;
+  }
+  api.invoke('autosave-clear');
+  return false;
 }
 
 /* ---------- Langue ---------- */
@@ -2818,7 +2907,13 @@ document.addEventListener('keydown', e => {
   const typing = (t.tagName === 'INPUT' && !['range', 'checkbox', 'radio'].includes(t.type)) || t.tagName === 'TEXTAREA';
   const k = e.key.toLowerCase();
 
-  if (cmdKey(e) && k === 's') { e.preventDefault(); saveShow(e.shiftKey); return; }
+  if (cmdKey(e) && k === 's') {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (typing && !keyCapture) t.blur();   // la valeur en cours de saisie fait partie de l'enregistrement
+    saveShow(e.shiftKey);
+    return;
+  }
   // Fenêtre de réglage ouverte : pas d'ouverture de show, de nouveau show ni d'annulation « en aveugle » derrière elle
   const modalOpen = ['mapModal', 'warpModal', 'settings', 'fxModal', 'atemModal', 'checkModal', 'webModal'].some(id => !$(id).hidden);
   if (modalOpen && cmdKey(e) && ['o', 'n', 'z', 'y'].includes(k)) { e.preventDefault(); return; }
@@ -2840,7 +2935,8 @@ document.addEventListener('keydown', e => {
   const acc = cueKeyFromEvent(e);
   if (acc) { const c = S.cues.find(x => x.key === acc && isPlayable(x)); if (c) { e.preventDefault(); if (!e.repeat) goCue(c, false); return; } }
 
-  switch (e.code) {
+  const letter = !e.ctrlKey && !e.altKey && !e.metaKey ? letterOf(e) : null;
+  switch (letter ? 'Key' + letter : e.code) {
     case 'Space': e.preventDefault(); if (!e.repeat) go(); break;
     case 'Escape': e.preventDefault(); toBlack(e.shiftKey); break;
     case 'KeyP': e.preventDefault(); togglePause(); break;
@@ -2884,13 +2980,33 @@ updateTitle();
 render();
 updateInspector();
 updatePreview();
-refreshConfig().then(() => {
-  loadAudio();
+const session = api.invoke('session-get').catch(() => null);
+refreshConfig().then(async () => {
+  const s = await session;
+  if (s) { S.master = Math.max(0, Math.min(100, Number(s.master))); if (!Number.isFinite(S.master)) S.master = 100; $('rngMaster').value = S.master; S.muted = !!s.muted; showMaster(); S.bgOn = s.bgOn !== false; $('btnBg').classList.toggle('on', S.bgOn); }
+  // La carte son choisie est connue avant d'écrire aux sorties (sinon le son repasserait un instant par celle par défaut)
+  await Promise.race([loadAudio(), new Promise(r => setTimeout(r, 1500))]);
   resyncOutput(null);
   if (!S.ffmpeg) toast(T('ffmpeg absent : la lecture directe des ProRes est désactivée'));
 });
 historyReset();
-api.invoke('launch-file').then(r => { if (r) loadShowData(r); else checkRecovery(); });
+(async () => {
+  const s = await session;
+  if (s && s.data && Array.isArray(s.data.cues)) {
+    // La fenêtre de régie a planté et vient de se recharger : on reprend exactement où on en était
+    loadShowData({ filePath: s.showPath || null, data: s.data });
+    if (s.dirty) setDirty(true);
+    if (s.selId && cueById(s.selId)) select(s.selId);
+    if (s.locked) setLocked(true);
+    showAlert('ok', T('Régie rechargée'), T('La fenêtre de régie a rencontré un problème et vient d\'être rechargée. Les sorties n\'ont pas été interrompues.'), 10000);
+  } else {
+    // Après un plantage, la récupération passe avant le show double-cliqué
+    const r = await api.invoke('launch-file');
+    if (!(await checkRecovery()) && r) loadShowData(r);
+  }
+  S.booted = true;
+  keepSession();
+})();
 
 /* ---------- Télécommande sur téléphone / tablette ---------- */
 function webRemoteUi(st) {
